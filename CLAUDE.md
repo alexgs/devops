@@ -15,7 +15,7 @@ This is a DevOps repository containing infrastructure-as-code and Docker configu
 - **docker-images/**: Custom Docker images for local development
   - `node/`: Ubuntu-based Node.js development environment with Volta, PostgreSQL client, zsh, oh-my-zsh
   - `flyway/`: Database migration environment with Flyway, Java, Node.js, and PostgreSQL client
-- **documentation/**: Reference documentation for PostgreSQL commands and securing databases
+- **docs/**: Reference documentation for PostgreSQL commands and securing databases
 - **enceladus/**: Deployment specifications (currently contains Convex app deployment spec)
 
 ## Task Runner Commands
@@ -91,7 +91,7 @@ labels:
 
 ## PostgreSQL Operations
 
-Common database operations are documented in `documentation/postgresql-common-commands.md`:
+Common database operations are documented in `docs/postgresql-common-commands.md`:
 
 - **Backup (SQL)**: `pg_dump -U $DATABASE_USER -W $DATABASE_NAME > backup.sql`
 - **Backup (binary)**: `pg_dump -U $DATABASE_USER -p $DATABASE_PORT -Fc $DATABASE_NAME > backup.pgsql`
