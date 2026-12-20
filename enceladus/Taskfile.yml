@@ -125,9 +125,15 @@ tasks:
 
   westwood:update:
     cmds:
-      - docker pull ghcr.io/alexgs/westwood:latest
+      - docker compose pull {{.WESTWOOD_SERVICE}} westwood-migrate
+      # Runs westwood-migrate first (westwood depends on it).
       - docker compose up -d {{.WESTWOOD_SERVICE}}
-    desc: Pull latest Westwood image and restart service
+    desc: Pull the latest Westwood and migrations images, migrate, and restart Westwood
+
+  westwood:migrate:
+    cmds:
+      - docker compose up westwood-migrate
+    desc: Run Westwood's migrations now and show their output (no-op when up to date)
 
   westwood:db:psql:
     cmds:

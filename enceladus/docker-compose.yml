@@ -151,6 +151,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # Migrations run first, every time westwood is started by compose; a
+      # failed migration keeps westwood from starting.
+      westwood-migrate:
+        condition: service_completed_successfully
     networks:
       - webapp-net
       - db-net
@@ -160,6 +164,22 @@ services:
       - "traefik.http.routers.westwood.tls=true"
       - "traefik.http.routers.westwood.tls.certresolver=enceladus-resolver"
       - "traefik.http.services.westwood.loadbalancer.server.port=3000"
+
+  # Westwood's migrations: Flyway with the migrations baked in, run once
+  # before westwood starts, as the schema owner `westwood_migrate`. Its env
+  # file holds only the FLYWAY_* settings, so the app never sees the owner's
+  # password. Exits when done ("Schema ... is up to date" when there's
+  # nothing to apply).
+  westwood-migrate:
+    image: ghcr.io/alexgs/westwood-migrations:latest
+    container_name: westwood-migrate
+    restart: "no"
+    env_file: westwood-migrate.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
 
   # Westwood's old database, no longer used: Westwood moved to `postgres`.
   # Kept running, untouched, as a rollback until it's removed in a

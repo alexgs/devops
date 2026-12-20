@@ -23,7 +23,8 @@ Infrastructure-as-code for personal web apps on one DigitalOcean Droplet, **Ence
 | `convex` | `ghcr.io/alexgs/convex:latest` | `convex.alexgs.me`, port 4322 |
 | `skyreach` | `ghcr.io/alexgs/skyreach:main` | `skyreach.alexgs.me`, port 4321; data baked into the image |
 | `postgres` | `postgres:18-alpine` | Shared Postgres for Westwood and future apps; on `db-net` only; `127.0.0.1:5432` for SSH tunnels |
-| `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; database `westwood` on `postgres`; Flyway runs in its entrypoint with the app's credentials |
+| `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; database `westwood` on `postgres`, as `westwood_app` |
+| `westwood-migrate` | `ghcr.io/alexgs/westwood-migrations:latest` | One-shot Flyway run, as `westwood_migrate`, before every start of `westwood` |
 | `westwood-db` | `postgres:16-alpine` | Westwood's **old** database, unused; kept running as a rollback until a follow-up PR removes it |
 | `plausible` | `ghcr.io/plausible/community-edition` | `analytics.automatacodex.com`, port 8000 |
 | `plausible_db` | `postgres:16-alpine` | Plausible's own Postgres |
@@ -111,7 +112,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 1. Add it to `enceladus/docker-compose.yml` on `webapp-net`, with the Traefik labels above.
 2. Put persistent data under `/mnt/blockstore/<service>/` so the volume snapshots cover it, and add the `mkdir` to the README's setup steps.
-3. If it needs Postgres: join `db-net`, run `task db:create-app APP=<name>`, and give Flyway the `<name>_migrate` credentials and the app the `<name>_app` ones.
+3. If it needs Postgres: join `db-net`, run `task db:create-app APP=<name>`, and give Flyway the `<name>_migrate` credentials and the app the `<name>_app` ones. Run Flyway as a one-shot `<name>-migrate` service the app `depends_on` with `condition: service_completed_successfully`, each with its own env file (see `westwood-migrate`).
 4. Add `<service>.env.example` if it needs configuration.
 5. Add `<service>:*` tasks to `Taskfile.yml`, following the existing ones.
 6. Add a DNS CNAME to `enceladus.alexgs.me`.
@@ -119,7 +120,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 ## In-Progress Work
 
-`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, Westwood moving to its app role, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
 
 ## Conventions
 
