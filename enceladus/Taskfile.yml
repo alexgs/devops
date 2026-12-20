@@ -41,6 +41,34 @@ tasks:
       - docker compose up -d {{.CONVEX_SERVICE}}
     desc: Pull latest Convex image and restart service
 
+  # --- SHARED POSTGRES COMMANDS ---
+
+  db:psql:
+    desc: Connect to the shared Postgres instance as the superuser (DB=<name> to pick a database)
+    interactive: true
+    cmds:
+      - "docker exec -it postgres psql -U postgres -d {{.DB | default \"postgres\"}}"
+
+  db:create-app:
+    desc: Create or update an app's database and its <app>_migrate and <app>_app roles (APP=<name>)
+    interactive: true
+    requires:
+      vars: [APP]
+    cmds:
+      - bash {{.TASKFILE_DIR}}/scripts/postgres/create-app-db.sh "{{.APP}}"
+
+  db:dump:
+    desc: Dump every database now (shared instance and Plausible) to /mnt/blockstore/postgres-dumps
+    cmds:
+      - bash {{.TASKFILE_DIR}}/scripts/postgres-dump.sh
+
+  db:row-counts:
+    desc: Exact row count of every table in a shared-instance database (DB=<name>)
+    requires:
+      vars: [DB]
+    cmds:
+      - "docker exec -i postgres psql -U postgres -d {{.DB}} -At -F ' ' < {{.TASKFILE_DIR}}/scripts/postgres/row-counts.sql"
+
   # --- OAUTH2-PROXY COMMANDS ---
 
   oauth2-proxy:logs:
@@ -103,8 +131,8 @@ tasks:
 
   westwood:db:psql:
     cmds:
-      - "docker exec -it westwood-db psql -U westwood -d westwood"
-    desc: Connect to the Westwood database with psql
+      - "docker exec -it postgres psql -U westwood_app -d westwood"
+    desc: Connect to the Westwood database with psql, as the app role
 
   # --- BLOCKSTORE BACKUP COMMANDS ---
 
@@ -132,4 +160,9 @@ tasks:
   cron:blockstore-snapshot-prune:
     cmds:
       - bash {{.TASKFILE_DIR}}/scripts/blockstore-snapshot-prune.sh
+    silent: true
+
+  cron:postgres-dump:
+    cmds:
+      - bash {{.TASKFILE_DIR}}/scripts/postgres-dump.sh
     silent: true

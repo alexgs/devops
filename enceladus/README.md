@@ -42,12 +42,26 @@ cp .env.example .env
 cp convex.env.example convex.env
 cp skyreach.env.example skyreach.env
 cp oauth2-proxy.env.example oauth2-proxy.env
+cp postgres.env.example postgres.env
+cp westwood.env.example westwood.env
 
 # Edit environment files and add your actual API keys and secrets
 nano convex.env
 nano skyreach.env
 nano oauth2-proxy.env
+nano postgres.env
+nano westwood.env
+
+# The env files hold secrets: make them readable only by you
+chmod 600 .env *.env
 ```
+
+Plausible also needs `plausible.env`, `plausible-db.env` and
+`plausible-events-db.env` (templates alongside). Until the follow-up to
+Phase 3 of [the restructure plan](../docs/enceladus-restructure-plan.md)
+removes it, the unused `westwood-db` service still needs a
+`westwood-db.env` with `POSTGRES_USER`, `POSTGRES_PASSWORD` and
+`POSTGRES_DB`.
 
 **Required credentials for Convex:**
 - Clerk authentication keys (production keys from dashboard.clerk.com)
@@ -79,14 +93,23 @@ container restarts. These directories must exist before `docker compose up`
 runs, or the bind mounts will fail.
 
 ```bash
-mkdir -p /mnt/blockstore/convex/logs
-mkdir -p /mnt/blockstore/convex/search-log
-mkdir -p /mnt/blockstore/plausible/db-data
-mkdir -p /mnt/blockstore/plausible/event-data
-mkdir -p /mnt/blockstore/plausible/event-logs
-mkdir -p /mnt/blockstore/westwood-db-data
+sudo mkdir -p /mnt/blockstore/convex/logs
+sudo mkdir -p /mnt/blockstore/convex/search-log
+sudo mkdir -p /mnt/blockstore/plausible/db-data
+sudo mkdir -p /mnt/blockstore/plausible/event-data
+sudo mkdir -p /mnt/blockstore/plausible/event-logs
+sudo mkdir -p /mnt/blockstore/postgres
+sudo mkdir -p /mnt/blockstore/westwood-db-data
 sudo chown 999:999 /mnt/blockstore/plausible/db-data /mnt/blockstore/westwood-db-data
+
+# Nightly database dumps, written by the alexgs user's cron job
+sudo mkdir -p /mnt/blockstore/postgres-dumps
+sudo chown alexgs:alexgs /mnt/blockstore/postgres-dumps
+sudo chmod 700 /mnt/blockstore/postgres-dumps
 ```
+
+The shared `postgres` container sets up the ownership of its own data
+folder on first start.
 
 ### 5. Start Services
 
@@ -195,6 +218,10 @@ on enceladus takes them with `doctl`:
   `blockstore-YYYYMMDD-HHMMSS` (or `westwood-db-YYYYMMDD-HHMMSS`, the
   name used before the rename); any other snapshot is never touched.
 
+Databases also get logical dumps at 05:45 UTC, so each snapshot holds
+dumps that restore on any Postgres version (see "Shared Postgres"
+below).
+
 The canonical schedule is in `crontab.txt`; changes to it need
 `crontab -e` on enceladus to take effect. The jobs need
 `DIGITALOCEAN_ACCESS_TOKEN` and `BLOCKSTORE_VOLUME_ID` in `.env` (see
@@ -220,6 +247,63 @@ tail -100 /home/alexgs/cron.log
 
 If a scheduled snapshot didn't run, check `/home/alexgs/cron.log` and
 verify the `DIGITALOCEAN_ACCESS_TOKEN` in `.env` is still valid.
+
+## Shared Postgres
+
+One Postgres 18 instance (`postgres`) serves Westwood and future apps.
+Plausible keeps its own instance (`plausible_db`), since its versions
+follow Plausible's releases.
+
+- **Network:** `postgres` is only on `db-net`. A service that needs the
+  database joins `db-net` (and `webapp-net` too, if Traefik routes to
+  it), and connects to host `postgres`, port 5432.
+- **Host port:** `127.0.0.1:5432` on the droplet, for SSH tunnels.
+- **Data:** `/mnt/blockstore/postgres` (Postgres 18 keeps its files in
+  `18/docker` inside it).
+- **Superuser:** `postgres`, password in `postgres.env`. Apps never use
+  it.
+
+**Each app gets its own database and two roles:**
+
+| Role | Can | Used by |
+| --- | --- | --- |
+| `<app>_migrate` | own the database and schema (DDL) | Flyway |
+| `<app>_app` | connect, read and write rows | the app |
+
+No other role (except the superuser) can connect to an app's database.
+
+```bash
+# Create (or update) an app's database and roles. Asks for each new
+# role's password; generate them with:
+#   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+task db:create-app APP=<name>
+
+# psql as the superuser
+task db:psql              # postgres database
+task db:psql DB=<name>    # an app's database
+
+# Exact row counts for every table (e.g. to check a restore)
+task db:row-counts DB=<name>
+```
+
+`db:create-app` is safe to run again: it only creates what's missing,
+and reapplies the grants, which also covers tables that already exist.
+Run it again after restoring a dump. Passwords must be URL-safe
+(`A-Z a-z 0-9 . _ ~ -`, at least 24 characters), because they go into
+connection URLs unencoded.
+
+**Dumps:** every night at 05:45 UTC, `task cron:postgres-dump` dumps each
+database on both instances to `/mnt/blockstore/postgres-dumps/`
+(`shared/` and `plausible/`, with a `globals-*.sql` of roles per
+instance), keeping 7 days. `task db:dump` runs it by hand. To restore
+one database into a freshly created, empty one:
+
+```bash
+docker exec -i postgres pg_restore -U postgres -d <name> --no-owner \
+  --no-acl --role=<name>_migrate --exit-on-error \
+  < /mnt/blockstore/postgres-dumps/shared/<name>-<timestamp>.dump
+task db:create-app APP=<name>    # reapply the grants
+```
 
 ## DNS Configuration
 
@@ -316,18 +400,19 @@ If the site isn't loading:
 
 Westwood is a single-user Twitter timeline analyzer that surfaces
 engagement recommendations via Claude. Unlike the other apps on
-enceladus, it requires a one-time OAuth bootstrap to populate its
-`x_tokens` table before live mining works.
+enceladus, it requires a one-time OAuth bootstrap to store its X tokens
+in the database before live mining works.
 
 **Key details:**
-- Dedicated Postgres 16 sibling container (`westwood-db`) with data
-  on the attached block storage volume at
-  `/mnt/blockstore/westwood-db-data`, covered by the daily volume
-  snapshots (see "Backups" above).
-- Postgres exposes `127.0.0.1:5432` on the droplet host (localhost-only)
-  for the bootstrap flow's SSH tunnel
-- Flyway migrations run at container entrypoint — slow or failing
-  migrations will block container start
+- Database `westwood` on the shared Postgres instance (see "Shared
+  Postgres"), roles `westwood_migrate` and `westwood_app`
+- Flyway migrations run in the container entrypoint, with the same
+  credentials as the app (`DATABASE_URL`) — slow or failing migrations
+  block container start. So for now the app connects as
+  `westwood_migrate`; it moves to `westwood_app` once Westwood has a
+  separate migrations service (Phase 3b of the restructure plan)
+- The old `westwood-db` container is still running but unused, as a
+  rollback, until a follow-up PR removes it
 - Sign-in via Clerk hosted UI (production Clerk app, separate from dev)
 
 **First-time bootstrap (one-time, after first deploy):**
@@ -338,12 +423,12 @@ From the laptop:
 ssh -L 5432:127.0.0.1:5432 alexgs@enceladus
 
 # In a separate terminal, with DATABASE_URL pointed at localhost:5432:
-DATABASE_URL=postgresql://westwood:PASSWORD@localhost:5432/westwood \
+DATABASE_URL=postgresql://westwood_app:PASSWORD@localhost:5432/westwood \
   task x:bootstrap
 ```
 
-The OAuth PKCE flow runs on the laptop; the resulting `x_tokens` row
-lands in the production database through the tunnel. After this,
+The OAuth PKCE flow runs on the laptop; the resulting tokens land in the
+production database through the tunnel. After this,
 live mining works from the deployed instance.
 
 **Deploy updates:**
@@ -366,12 +451,13 @@ If `westwood.alexgs.me` returns 502:
 1. Check container status: `docker ps | grep westwood`
 2. Check logs: `task westwood:logs` — Flyway migration failures will
    surface here
-3. Verify the database is up: `docker ps | grep westwood-db`
+3. Verify the database is up: `docker ps | grep postgres` (it should
+   say "healthy")
 4. Check Traefik routing: `task traefik:logs`
 
 If `westwood.alexgs.me` loads but mining fails:
-1. Confirm `x_tokens` row exists:
-   `task westwood:db:psql` then `SELECT * FROM x_tokens;`
+1. Confirm the account and its tokens exist: `task westwood:db:psql`,
+   then `SELECT count(*) FROM account_credentials;`
 2. If empty, the bootstrap was never run — see above
 3. If present but expired, re-run the bootstrap
 
@@ -388,7 +474,11 @@ enceladus/
 ├── letsencrypt/
 │   └── acme.json         # Let's Encrypt certificates (not committed)
 └── scripts/
-    └── blockstore-snapshot*.sh   # Volume snapshot and prune (cron)
+    ├── blockstore-snapshot*.sh   # Volume snapshot and prune (cron)
+    ├── postgres-dump.sh          # Nightly database dumps (cron)
+    └── postgres/
+        ├── create-app-db.sh      # task db:create-app
+        └── row-counts.sql        # task db:row-counts
 
 /mnt/blockstore/            # Block storage volume (not committed)
 ├── convex/
@@ -398,7 +488,9 @@ enceladus/
 │   ├── db-data/              # Plausible Postgres data
 │   ├── event-data/           # Plausible ClickHouse data
 │   └── event-logs/           # Plausible ClickHouse logs
-└── westwood-db-data/          # Westwood Postgres data
+├── postgres/                 # Shared Postgres 18 data
+├── postgres-dumps/           # Nightly dumps (shared/, plausible/)
+└── westwood-db-data/          # Old Westwood Postgres data (until removed)
 ```
 
 ## Security Notes

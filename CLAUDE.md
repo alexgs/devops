@@ -22,8 +22,9 @@ Infrastructure-as-code for personal web apps on one DigitalOcean Droplet, **Ence
 | `webserver` | `traefik:3.6` | Reverse proxy. Ports 80/443; dashboard on `127.0.0.1:8080` only. |
 | `convex` | `ghcr.io/alexgs/convex:latest` | `convex.alexgs.me`, port 4322 |
 | `skyreach` | `ghcr.io/alexgs/skyreach:main` | `skyreach.alexgs.me`, port 4321; data baked into the image |
-| `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; Flyway runs in its entrypoint |
-| `westwood-db` | `postgres:16-alpine` | Westwood's database; `127.0.0.1:5432` for an SSH-tunnel bootstrap |
+| `postgres` | `postgres:18-alpine` | Shared Postgres for Westwood and future apps; on `db-net` only; `127.0.0.1:5432` for SSH tunnels |
+| `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; database `westwood` on `postgres`; Flyway runs in its entrypoint with the app's credentials |
+| `westwood-db` | `postgres:16-alpine` | Westwood's **old** database, unused; kept running as a rollback until a follow-up PR removes it |
 | `plausible` | `ghcr.io/plausible/community-edition` | `analytics.automatacodex.com`, port 8000 |
 | `plausible_db` | `postgres:16-alpine` | Plausible's own Postgres |
 | `plausible_events_db` | `clickhouse/clickhouse-server` | Plausible's events; memory capped at 1g |
@@ -51,14 +52,23 @@ labels:
 
 ### Network and storage
 
-- All services share the `webapp-net` bridge network.
+- Services Traefik routes to are on the `webapp-net` bridge network.
+- `postgres` is only on the `db-net` bridge network; services that use it join `db-net` too. (Not `internal: true`, which would stop the `127.0.0.1:5432` publish.)
 - Persistent data lives on a DigitalOcean block storage volume mounted at `/mnt/blockstore`, as bind mounts (directly or through named volumes with `driver_opts`). Host folders must exist before `docker compose up`.
 - The droplet's root disk holds only the repo checkout, env files and `letsencrypt/acme.json`.
+
+### Shared Postgres
+
+- One database per app, and two roles: `<app>_migrate` owns the database and schema (Flyway), `<app>_app` may only read/write rows (the app). `task db:create-app APP=<name>` (`enceladus/scripts/postgres/create-app-db.sh`) creates them; it is idempotent and reapplies grants, so rerun it after a restore.
+- Role passwords must be URL-safe (`[A-Za-z0-9._~-]`, 24+ characters): they go into connection URLs unencoded.
+- Inside the container, local and loopback connections are trusted (Postgres image default); connections from other containers or the published port need a password.
+- Plausible keeps its own `plausible_db` (Postgres 16).
 
 ### Backups
 
 - Cron on the droplet snapshots the **whole** block storage volume daily at 06:00 UTC and prunes daily snapshots older than 7 days at 06:30 UTC (`enceladus/scripts/blockstore-snapshot*.sh`, run through hidden `cron:blockstore-*` tasks with `doctl`).
 - The prune only deletes names that exactly match `blockstore-YYYYMMDD-HHMMSS` (or the pre-rename `westwood-db-YYYYMMDD-HHMMSS`). `task blockstore:snapshot NAME=<prefix>` takes a manual snapshot that is kept; `task blockstore:prune-dry-run` shows what the prune would delete.
+- `enceladus/scripts/postgres-dump.sh` (`cron:postgres-dump`, 05:45 UTC) dumps every database on `postgres` and `plausible_db` to `/mnt/blockstore/postgres-dumps/{shared,plausible}/`, 7 days kept, so each snapshot includes fresh dumps.
 - `enceladus/crontab.txt` is a reference copy. Changing it does nothing until the crontab on the droplet is edited to match.
 
 ## Task Commands
@@ -72,7 +82,11 @@ task <app>:logs              # follow logs (convex, skyreach, westwood, oauth2-p
 task <app>:restart           # convex, skyreach, westwood
 task <app>:shell             # convex, skyreach, westwood
 task <app>:update            # pull the latest image and recreate the service
-task westwood:db:psql        # psql into Westwood's database
+task westwood:db:psql        # psql into Westwood's database, as westwood_app
+task db:psql [DB=<name>]     # psql into the shared instance as the superuser
+task db:create-app APP=<name>   # create/update an app's database and roles
+task db:dump                 # dump every database now
+task db:row-counts DB=<name> # exact row count per table
 task blockstore:snapshot NAME=pre-<change>   # manual volume snapshot, never pruned
 task blockstore:prune-dry-run                # what the daily prune would delete
 ```
@@ -82,7 +96,8 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 ## Environment Files
 
 - `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `BLOCKSTORE_VOLUME_ID`).
-- `enceladus/<service>.env`: one per service.
+- `enceladus/<service>.env`: one per service (including `postgres.env` for the superuser password).
+- Env files must be mode 600 (`chmod 600 .env *.env`).
 - Neither is committed. Each has a committed `*.env.example` template; keep the templates in step with what services expect.
 
 ## Deploying Changes
@@ -96,14 +111,15 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 1. Add it to `enceladus/docker-compose.yml` on `webapp-net`, with the Traefik labels above.
 2. Put persistent data under `/mnt/blockstore/<service>/` so the volume snapshots cover it, and add the `mkdir` to the README's setup steps.
-3. Add `<service>.env.example` if it needs configuration.
-4. Add `<service>:*` tasks to `Taskfile.yml`, following the existing ones.
-5. Add a DNS CNAME to `enceladus.alexgs.me`.
-6. Update `enceladus/README.md` and the root `README.md`.
+3. If it needs Postgres: join `db-net`, run `task db:create-app APP=<name>`, and give Flyway the `<name>_migrate` credentials and the app the `<name>_app` ones.
+4. Add `<service>.env.example` if it needs configuration.
+5. Add `<service>:*` tasks to `Taskfile.yml`, following the existing ones.
+6. Add a DNS CNAME to `enceladus.alexgs.me`.
+7. Update `enceladus/README.md` and the root `README.md`.
 
 ## In-Progress Work
 
-`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (a shared Postgres 18 instance on a separate `db-net` network, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, Westwood moving to its app role, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
 
 ## Conventions
 
