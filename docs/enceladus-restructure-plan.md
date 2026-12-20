@@ -229,6 +229,8 @@ once, before the database move:
   ```
   If an app uses schemas other than `public`, the same grants apply to
   each.
+- Root `.gitignore`: add `!/enceladus/scripts/**/*.sql`. It ignores
+  every `*.sql` file, which would leave `row-counts.sql` out of git.
 - `scripts/postgres/row-counts.sql`: exact row counts for every table,
   used to compare the old and new databases:
   ```sql
