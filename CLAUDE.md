@@ -4,140 +4,113 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-This is a DevOps repository containing infrastructure-as-code and Docker configurations for deploying web applications to DigitalOcean Droplets. The repository supports multiple deployment targets and custom Docker images for development environments.
+Infrastructure-as-code for personal web apps on one DigitalOcean Droplet, **Enceladus**. Everything runs from one Docker Compose file behind Traefik, with automatic HTTPS from Let's Encrypt and Task (go-task) for operations.
 
 ## Key Directories
 
-- **daphnis/**: Production infrastructure for the "Daphnis" droplet (note: the actual droplet may be named "Enceladus" now, but the directory name remains)
-  - Contains Docker Compose configurations for deployed web applications
-  - Uses Traefik as reverse proxy with automatic HTTPS via Let's Encrypt
-  - Managed via Task (go-task/task) - see `Taskfile.yml`
-- **docker-images/**: Custom Docker images for local development
-  - `node/`: Ubuntu-based Node.js development environment with Volta, PostgreSQL client, zsh, oh-my-zsh
-  - `flyway/`: Database migration environment with Flyway, Java, Node.js, and PostgreSQL client
-- **docs/**: Reference documentation for PostgreSQL commands and securing databases
-- **enceladus/**: Deployment specifications (currently contains Convex app deployment spec)
+- **enceladus/**: The live configuration for the Enceladus droplet: `docker-compose.yml`, `Taskfile.yml`, Traefik config, cron scripts and env file templates. This is where almost all work happens.
+- **docs/**: Deployment specs, plans and PostgreSQL references. `docs/enceladus-restructure-plan.md` is the current in-progress plan (see below).
+- **docker-images/**: Custom local-development images (`node/`, `flyway/`). Not deployed; unchanged since 2022.
+- **daphnis/**: Retired. Configuration for the Daphnis droplet, which no longer exists. Kept for reference only; don't use it as a pattern.
 
-## Task Runner Commands
-
-The `daphnis/` directory uses [Task](https://taskfile.dev/) for automation. Commands are run from within `daphnis/`:
-
-```bash
-# Core application commands
-task up              # Start all services with docker-compose up -d
-task down            # Stop all services with docker-compose down --remove-orphans
-
-# Database commands
-task db:psql         # Connect to PostgreSQL as application user
-task db:psql-admin   # Connect to PostgreSQL as admin user (hidden command)
-
-# Container access
-task elc:shell       # Open shell on electric-lounge container
-
-# Dangerous commands
-task db:DANGEROUS:initialize  # Initialize PostgreSQL data directory (USE WITH CAUTION)
-```
-
-## Environment Variables
-
-- Root/shared environment variables are in `daphnis/.env` (not committed to Git)
-- Each web application has its own env file: `daphnis/<application>.env` (not committed to Git)
-- Environment variables are referenced in `Taskfile.yml` for database connections and container names
-
-## Docker Compose Architecture
-
-The `daphnis/docker-compose.yml` defines a multi-service architecture:
+## Enceladus Architecture
 
 ### Services
 
-1. **database** (postgres:13-alpine)
-   - Exposed on host port defined by `$DATABASE_PORT`
-   - Data persisted at `$DATABASE_DIRECTORY_POSTGRES`
+| Service | Image | Notes |
+| --- | --- | --- |
+| `webserver` | `traefik:3.6` | Reverse proxy. Ports 80/443; dashboard on `127.0.0.1:8080` only. |
+| `convex` | `ghcr.io/alexgs/convex:latest` | `convex.alexgs.me`, port 4322 |
+| `skyreach` | `ghcr.io/alexgs/skyreach:main` | `skyreach.alexgs.me`, port 4321; data baked into the image |
+| `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; Flyway runs in its entrypoint |
+| `westwood-db` | `postgres:16-alpine` | Westwood's database; `127.0.0.1:5432` for an SSH-tunnel bootstrap |
+| `plausible` | `ghcr.io/plausible/community-edition` | `analytics.automatacodex.com`, port 8000 |
+| `plausible_db` | `postgres:16-alpine` | Plausible's own Postgres |
+| `plausible_events_db` | `clickhouse/clickhouse-server` | Plausible's events; memory capped at 1g |
+| `oauth2-proxy` | `quay.io/oauth2-proxy/oauth2-proxy` | GitHub sign-in through Traefik forward-auth; no app uses it right now |
 
-2. **Web Applications** (dnd-compendium, electric-lounge)
-   - Each has Traefik labels for routing and TLS
-   - Connected to `webapp-net` network
-   - Use env files for configuration
+### Traefik
 
-3. **webserver** (traefik:2.4)
-   - Reverse proxy handling all HTTP/HTTPS traffic
-   - Automatic HTTPS with Let's Encrypt via DNS challenge (DigitalOcean)
-   - Configuration in `daphnis/traefik/traefik.yml`
-   - Certificate resolver: `daphnis-resolver`
+- Config in `enceladus/traefik/traefik.yml`. Entry points `web-default` (:80, redirects to HTTPS) and `web-secure` (:443).
+- Certificate resolver `enceladus-resolver`, using the HTTP-01 challenge.
+- The Docker provider has `exposedByDefault: false`, so a service needs `traefik.enable=true`.
+- Traefik reads the Docker socket directly (no socket proxy).
 
-4. **soxy-proxy** (tecnativa/docker-socket-proxy)
-   - Secure Docker socket proxy for Traefik
-   - Connected to isolated `socker-net` network
+Label pattern for a new service:
 
-### Networks
-
-- **webapp-net**: Bridge network for web applications and Traefik
-- **socker-net**: Encrypted bridge network for Docker socket access
-
-### Traefik Configuration
-
-Entry points:
-- `web-default` (port 80): Auto-redirects to HTTPS
-- `web-secure` (port 443): HTTPS endpoint
-
-Traefik labels pattern for new services:
 ```yaml
 labels:
-  - "traefik.http.routers.<service-name>.rule=Host(`<domain>`)"
-  - "traefik.http.routers.<service-name>.tls=true"
-  - "traefik.http.routers.<service-name>.tls.certresolver=daphnis-resolver"
-  - "traefik.http.services.<service-name>.loadbalancer.server.port=<port>"
+  - "traefik.enable=true"
+  - "traefik.http.routers.<name>.rule=Host(`<domain>`)"
+  - "traefik.http.routers.<name>.tls=true"
+  - "traefik.http.routers.<name>.tls.certresolver=enceladus-resolver"
+  - "traefik.http.services.<name>.loadbalancer.server.port=<port>"
+  # Only for apps without their own sign-in:
+  # - "traefik.http.routers.<name>.middlewares=oauth2-proxy@docker"
 ```
 
-## PostgreSQL Operations
+### Network and storage
 
-Common database operations are documented in `docs/postgresql-common-commands.md`:
+- All services share the `webapp-net` bridge network.
+- Persistent data lives on a DigitalOcean block storage volume mounted at `/mnt/blockstore`, as bind mounts (directly or through named volumes with `driver_opts`). Host folders must exist before `docker compose up`.
+- The droplet's root disk holds only the repo checkout, env files and `letsencrypt/acme.json`.
 
-- **Backup (SQL)**: `pg_dump -U $DATABASE_USER -W $DATABASE_NAME > backup.sql`
-- **Backup (binary)**: `pg_dump -U $DATABASE_USER -p $DATABASE_PORT -Fc $DATABASE_NAME > backup.pgsql`
-- **Restore**: `PGPASSWORD=$DATABASE_PASSWORD pg_restore -U $DATABASE_USER -h $DATABASE_HOST -p $DATABASE_PORT -d $DATABASE_NAME backup.pgsql`
-- **Container access**: `docker exec -it database sh`
+### Backups
 
-## Custom Docker Images
+- Cron on the droplet snapshots the **whole** block storage volume daily at 06:00 UTC and prunes snapshots older than 7 days at 06:30 UTC (`enceladus/scripts/`, run through hidden `cron:*` tasks with `doctl`).
+- The prune only deletes snapshots whose names match its own prefix. Manual snapshots with other names (e.g. `pre-<change>-<timestamp>`) are kept.
+- `enceladus/crontab.txt` is a reference copy. Changing it does nothing until the crontab on the droplet is edited to match.
 
-### Node Image
+## Task Commands
 
-Ubuntu 20.04-based development environment with:
-- Volta for Node.js/npm version management
-- PostgreSQL 13 client
-- Task runner
-- Zsh with oh-my-zsh and Spaceship prompt
-- Build tools and sudo access
-- Default user: `node` (UID/GID 1000)
+Run from `enceladus/` (on the droplet: `/home/alexgs/devops/enceladus`):
 
-### Flyway Image
+```bash
+task up                      # docker compose up -d
+task down                    # docker compose down --remove-orphans
+task <app>:logs              # follow logs (convex, skyreach, westwood, oauth2-proxy, traefik)
+task <app>:restart           # convex, skyreach, westwood
+task <app>:shell             # convex, skyreach, westwood
+task <app>:update            # pull the latest image and recreate the service
+task westwood:db:psql        # psql into Westwood's database
+```
 
-Extends Node image with:
-- Java (AdoptOpenJDK 11)
-- Flyway 8.0.0-beta1 for database migrations
-- Node.js for migration scripting
-- PostgreSQL client
+`task --list` shows them all. Taskfile loads `enceladus/.env` via `dotenv`.
 
-## Git Workflow
+## Environment Files
 
-- Main development branch: `develop`
-- Current branch: `deploy-convex-to-enceladus` (feature branch)
-- Follow feature branch naming convention: `feature/<description>`
+- `enceladus/.env`: shared variables (DigitalOcean token for snapshots, volume ID).
+- `enceladus/<service>.env`: one per service.
+- Neither is committed. Each has a committed `*.env.example` template; keep the templates in step with what services expect.
 
-## Adding New Services to Daphnis
+## Deploying Changes
 
-When adding a new web application:
+1. Merge the PR into `develop`.
+2. On the droplet: update the checkout at `/home/alexgs/devops`, then `task up`.
+3. When a PR **removes** a service, use `docker compose up -d --remove-orphans`; plain `task up` leaves the old container running.
+4. Changes to cron need the droplet's crontab edited by hand to match `crontab.txt`.
 
-1. Add service definition to `docker-compose.yml` following existing patterns
-2. Create `<app-name>.env` file (add `.env.example` template if needed)
-3. Use `webapp-net` network
-4. Add Traefik labels for routing and TLS
-5. Ensure DNS A record points to droplet IP
-6. Test with `task up` and verify HTTPS certificate generation
-7. Add relevant Task commands to `Taskfile.yml` if needed
+## Adding a Service
 
-## Important Notes
+1. Add it to `enceladus/docker-compose.yml` on `webapp-net`, with the Traefik labels above.
+2. Put persistent data under `/mnt/blockstore/<service>/` so the volume snapshots cover it, and add the `mkdir` to the README's setup steps.
+3. Add `<service>.env.example` if it needs configuration.
+4. Add `<service>:*` tasks to `Taskfile.yml`, following the existing ones.
+5. Add a DNS CNAME to `enceladus.alexgs.me`.
+6. Update `enceladus/README.md` and the root `README.md`.
 
-- **Never commit** `.env` files or any files in `daphnis/backup/`
-- The repository directory on the droplet is `/home/alexgs/devops/`
-- Logs for electric-lounge are stored in `daphnis/logs/` (bind mount to host)
+## In-Progress Work
+
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (a shared Postgres 18 instance on a separate `db-net` network, backup scripts renamed to "blockstore", oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
+
+## Conventions
+
+- Branch from `develop` as `feature/<description>`; open PRs into `develop`.
+- Update `enceladus/README.md` (and the root `README.md` where relevant) in the same PR as the change, so the docs always match the droplet.
+- **Never commit** `.env`/`*.env` files or `letsencrypt/acme.json`.
+- The root `.gitignore` ignores all `*.sql` and `*.pgsql` files (to keep database dumps out of git). A SQL file that belongs in the repo needs an exception in `.gitignore`.
+
+## Reference Docs
+
+- `docs/postgresql-common-commands.md`, `docs/postgresql-securing-databases.md`: general PostgreSQL commands (backup, restore, roles).
+- `docs/*-deployment-spec.md`: how each app was first deployed. Historical; the README and compose file describe the current state.
