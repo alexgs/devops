@@ -4,7 +4,7 @@ Personal infrastructure repository for managing self-hosted web applications on 
 
 ## Overview
 
-This repo contains infrastructure-as-code, deployment configurations, and operational documentation for running several personal projects on DigitalOcean Droplets. Key technologies include:
+This repo contains infrastructure-as-code, deployment configurations, and operational documentation for running several personal projects on a DigitalOcean Droplet (Enceladus). Key technologies include:
 
 - **Traefik** as a reverse proxy with automatic HTTPS via Let's Encrypt
 - **Docker Compose** for service orchestration
@@ -14,16 +14,19 @@ This repo contains infrastructure-as-code, deployment configurations, and operat
 
 ## Structure
 
-- `daphnis/` — Production infrastructure for the primary droplet, including Docker Compose config and Traefik setup
-- `enceladus/` — Deployment specs and configs for secondary droplet services
+- `enceladus/` — Production infrastructure for the Enceladus droplet: Docker Compose, Traefik, oauth2-proxy and backup scripts
+- `daphnis/` — Retired: configuration for the Daphnis droplet, which no longer exists. Kept for reference.
 - `docker-images/` — Custom Docker images for local development (Node.js and Flyway environments)
 - `docs/` — Reference docs for PostgreSQL and deployment procedures
 
 ## Deployed Applications
 
-- **Skyreach** — D&D campaign website (`skyreach.alexgs.me`)
+All on Enceladus:
+
 - **Convex** — Personal Claude conversation archive (`convex.alexgs.me`)
-- **Electric Lounge** — Personal project
+- **Plausible** — Web analytics (`analytics.automatacodex.com`)
+- **Skyreach** — D&D campaign website (`skyreach.alexgs.me`)
+- **Westwood** — Twitter timeline engagement analyzer (`westwood.alexgs.me`)
 
 ## License
 
