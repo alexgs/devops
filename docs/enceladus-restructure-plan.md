@@ -156,8 +156,9 @@ untouched.
 4. Update the crontab with `crontab -e` to match `crontab.txt`.
 5. `task blockstore:prune-dry-run`, and read the list. It should only
    show `westwood-db-*` snapshots older than 7 days.
-6. `task blockstore:snapshot NAME=blockstore` once by hand to check the
-   token and volume ID.
+6. `task cron:blockstore-snapshot` once by hand, to check the token and
+   volume ID exactly as cron will use them. (`blockstore:snapshot`
+   refuses `NAME=blockstore`, since the prune would delete it.)
 7. The next morning, check `~/cron.log` and the snapshot list.
 
 **Rollback:** revert the PR, restore the old variable name and crontab.

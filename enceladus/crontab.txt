@@ -1,11 +1,11 @@
 # Reference copy of the operator's crontab on enceladus.
 # To apply changes, edit this file in the repo, then run
-# `crontab -e` on enceladus and sync manually.
+# `crontab -e` on enceladus (as alexgs) and sync manually.
 
-# Westwood block storage volume — daily snapshot at 06:00 UTC,
-# prune anything older than 7 days at 06:30 UTC.
-  0  6  *  *  *  /usr/bin/task --taskfile /home/alexgs/devops/enceladus/Taskfile.yml cron:westwood-snapshot >> /home/alexgs/cron.log 2>&1
- 30  6  *  *  *  /usr/bin/task --taskfile /home/alexgs/devops/enceladus/Taskfile.yml cron:westwood-snapshot-prune >> /home/alexgs/cron.log 2>&1
+# Block storage volume (/mnt/blockstore, all app data) — daily snapshot
+# at 06:00 UTC, prune daily snapshots older than 7 days at 06:30 UTC.
+  0  6  *  *  *  /usr/bin/task --taskfile /home/alexgs/devops/enceladus/Taskfile.yml cron:blockstore-snapshot >> /home/alexgs/cron.log 2>&1
+ 30  6  *  *  *  /usr/bin/task --taskfile /home/alexgs/devops/enceladus/Taskfile.yml cron:blockstore-snapshot-prune >> /home/alexgs/cron.log 2>&1
 
 # weekly image cleanup, Sunday 3am
 0 3 * * 0 /usr/bin/docker image prune -af --filter "until=168h" 2>&1 | /usr/bin/logger -t docker-prune

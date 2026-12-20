@@ -106,16 +106,30 @@ tasks:
       - "docker exec -it westwood-db psql -U westwood -d westwood"
     desc: Connect to the Westwood database with psql
 
-  # --- CRON JOBS --- (Hidden)
-  # Invoked by /etc/crontab on enceladus per crontab.txt; not normally
-  # called by hand.
+  # --- BLOCKSTORE BACKUP COMMANDS ---
 
-  cron:westwood-snapshot:
+  blockstore:snapshot:
+    desc: "Snapshot the block storage volume, kept until deleted by hand (NAME=<prefix>, e.g. NAME=pre-restructure-phase3)"
+    requires:
+      vars: [NAME]
     cmds:
-      - bash /home/alexgs/devops/enceladus/scripts/westwood-snapshot.sh
+      - bash {{.TASKFILE_DIR}}/scripts/blockstore-snapshot.sh "{{.NAME}}"
+
+  blockstore:prune-dry-run:
+    desc: Show which snapshots the daily prune would delete, without deleting any
+    cmds:
+      - DRY_RUN=1 bash {{.TASKFILE_DIR}}/scripts/blockstore-snapshot-prune.sh
+
+  # --- CRON JOBS --- (Hidden)
+  # Invoked by the alexgs user's crontab on enceladus, per crontab.txt;
+  # not normally called by hand.
+
+  cron:blockstore-snapshot:
+    cmds:
+      - bash {{.TASKFILE_DIR}}/scripts/blockstore-snapshot.sh
     silent: true
 
-  cron:westwood-snapshot-prune:
+  cron:blockstore-snapshot-prune:
     cmds:
-      - bash /home/alexgs/devops/enceladus/scripts/westwood-snapshot-prune.sh
+      - bash {{.TASKFILE_DIR}}/scripts/blockstore-snapshot-prune.sh
     silent: true
