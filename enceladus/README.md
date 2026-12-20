@@ -181,6 +181,46 @@ ssh -L 8080:localhost:8080 alexgs@enceladus
 http://localhost:8080/dashboard/
 ```
 
+## Backups
+
+Everything on the block storage volume (`/mnt/blockstore`: every app's
+data, databases and logs) is backed up by DigitalOcean volume
+snapshots. DigitalOcean has no schedule for volume snapshots, so cron
+on enceladus takes them with `doctl`:
+
+- **06:00 UTC:** `task cron:blockstore-snapshot` takes a snapshot named
+  `blockstore-<timestamp>`.
+- **06:30 UTC:** `task cron:blockstore-snapshot-prune` deletes daily
+  snapshots older than 7 days. It only deletes names that exactly match
+  `blockstore-YYYYMMDD-HHMMSS` (or `westwood-db-YYYYMMDD-HHMMSS`, the
+  name used before the rename); any other snapshot is never touched.
+
+The canonical schedule is in `crontab.txt`; changes to it need
+`crontab -e` on enceladus to take effect. The jobs need
+`DIGITALOCEAN_ACCESS_TOKEN` and `BLOCKSTORE_VOLUME_ID` in `.env` (see
+`.env.example`).
+
+The `.env` and `*.env` files and `letsencrypt/acme.json` are on the
+droplet's root disk, not the volume, so they are **not** in the
+snapshots. Keep copies of the env files in a password manager.
+
+```bash
+# List volume snapshots
+doctl compute snapshot list --resource volume --format Name,CreatedAt,Size
+
+# Snapshot before a risky change; kept until you delete it by hand
+task blockstore:snapshot NAME=pre-<change>
+
+# See what the next prune would delete, without deleting anything
+task blockstore:prune-dry-run
+
+# Snapshot and prune output
+tail -100 /home/alexgs/cron.log
+```
+
+If a scheduled snapshot didn't run, check `/home/alexgs/cron.log` and
+verify the `DIGITALOCEAN_ACCESS_TOKEN` in `.env` is still valid.
+
 ## DNS Configuration
 
 Each service requires a DNS record pointing to the Enceladus droplet:
@@ -282,10 +322,8 @@ enceladus, it requires a one-time OAuth bootstrap to populate its
 **Key details:**
 - Dedicated Postgres 16 sibling container (`westwood-db`) with data
   on the attached block storage volume at
-  `/mnt/blockstore/westwood-db-data`. Block storage volume snapshots
-  are automated via cron + `doctl` (daily, 7-day retention) since DO
-  doesn't provide built-in volume snapshot scheduling — see "Backups"
-  below.
+  `/mnt/blockstore/westwood-db-data`, covered by the daily volume
+  snapshots (see "Backups" above).
 - Postgres exposes `127.0.0.1:5432` on the droplet host (localhost-only)
   for the bootstrap flow's SSH tunnel
 - Flyway migrations run at container entrypoint — slow or failing
@@ -323,27 +361,6 @@ task westwood:logs
 task westwood:db:psql
 ```
 
-**Backups:**
-
-Block storage volume snapshots run via cron on enceladus (06:00 UTC
-daily snapshot, 06:30 UTC prune; canonical schedule in
-`crontab.txt`). To inspect:
-
-```bash
-# List all Westwood volume snapshots
-doctl compute snapshot list --resource volume \
-  --format ID,Name,Created,Size
-
-# Manual one-off snapshot (e.g. before a risky migration)
-task cron:westwood-snapshot
-
-# Check the cron log for snapshot/prune output
-tail -100 /home/alexgs/cron.log
-```
-
-If a scheduled snapshot didn't run, check `/home/alexgs/cron.log` and
-verify the `DIGITALOCEAN_ACCESS_TOKEN` in `.env` is still valid.
-
 **Troubleshooting:**
 If `westwood.alexgs.me` returns 502:
 1. Check container status: `docker ps | grep westwood`
@@ -371,7 +388,7 @@ enceladus/
 ├── letsencrypt/
 │   └── acme.json         # Let's Encrypt certificates (not committed)
 └── scripts/
-    └── westwood-snapshot*.sh
+    └── blockstore-snapshot*.sh   # Volume snapshot and prune (cron)
 
 /mnt/blockstore/            # Block storage volume (not committed)
 ├── convex/

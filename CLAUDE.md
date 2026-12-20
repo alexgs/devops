@@ -57,8 +57,8 @@ labels:
 
 ### Backups
 
-- Cron on the droplet snapshots the **whole** block storage volume daily at 06:00 UTC and prunes snapshots older than 7 days at 06:30 UTC (`enceladus/scripts/`, run through hidden `cron:*` tasks with `doctl`).
-- The prune only deletes snapshots whose names match its own prefix. Manual snapshots with other names (e.g. `pre-<change>-<timestamp>`) are kept.
+- Cron on the droplet snapshots the **whole** block storage volume daily at 06:00 UTC and prunes daily snapshots older than 7 days at 06:30 UTC (`enceladus/scripts/blockstore-snapshot*.sh`, run through hidden `cron:blockstore-*` tasks with `doctl`).
+- The prune only deletes names that exactly match `blockstore-YYYYMMDD-HHMMSS` (or the pre-rename `westwood-db-YYYYMMDD-HHMMSS`). `task blockstore:snapshot NAME=<prefix>` takes a manual snapshot that is kept; `task blockstore:prune-dry-run` shows what the prune would delete.
 - `enceladus/crontab.txt` is a reference copy. Changing it does nothing until the crontab on the droplet is edited to match.
 
 ## Task Commands
@@ -73,13 +73,15 @@ task <app>:restart           # convex, skyreach, westwood
 task <app>:shell             # convex, skyreach, westwood
 task <app>:update            # pull the latest image and recreate the service
 task westwood:db:psql        # psql into Westwood's database
+task blockstore:snapshot NAME=pre-<change>   # manual volume snapshot, never pruned
+task blockstore:prune-dry-run                # what the daily prune would delete
 ```
 
 `task --list` shows them all. Taskfile loads `enceladus/.env` via `dotenv`.
 
 ## Environment Files
 
-- `enceladus/.env`: shared variables (DigitalOcean token for snapshots, volume ID).
+- `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `BLOCKSTORE_VOLUME_ID`).
 - `enceladus/<service>.env`: one per service.
 - Neither is committed. Each has a committed `*.env.example` template; keep the templates in step with what services expect.
 
@@ -101,7 +103,7 @@ task westwood:db:psql        # psql into Westwood's database
 
 ## In-Progress Work
 
-`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (a shared Postgres 18 instance on a separate `db-net` network, backup scripts renamed to "blockstore", oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (a shared Postgres 18 instance on a separate `db-net` network, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
 
 ## Conventions
 
