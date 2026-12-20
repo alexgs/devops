@@ -17,7 +17,7 @@ This repo contains infrastructure-as-code, deployment configurations, and operat
 - `daphnis/` — Production infrastructure for the primary droplet, including Docker Compose config and Traefik setup
 - `enceladus/` — Deployment specs and configs for secondary droplet services
 - `docker-images/` — Custom Docker images for local development (Node.js and Flyway environments)
-- `documentation/` — Reference docs for PostgreSQL and deployment procedures
+- `docs/` — Reference docs for PostgreSQL and deployment procedures
 
 ## Deployed Applications
 
