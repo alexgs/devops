@@ -1,0 +1,50 @@
+# DNS records for alexgs.me, hosted on DigitalOcean DNS.
+#
+# This file is the source of truth: change a record here, then
+#   task dns:diff ZONE=alexgs.me     # what would change on DigitalOcean
+#   task dns:apply ZONE=alexgs.me    # make DigitalOcean match this file
+#   task dns:check ZONE=alexgs.me    # ask the live nameservers
+# See "DNS" in enceladus/README.md. DigitalOcean manages the zone's NS and
+# SOA records itself; they don't belong here.
+#
+# Format, one record per line:   TYPE  NAME  VALUE
+#   NAME   relative to the zone; @ is the zone itself
+#   VALUE  hostnames end with a dot; MX is "PRIORITY HOST";
+#          TXT is the text itself, unquoted, to the end of the line
+# All records use a TTL of 1800 seconds.
+
+# --- Website (Vercel) ---
+A      @                                   216.198.79.1
+CNAME  www                                 854d3e7bdc593698.vercel-dns-017.com.
+CNAME  starswithoutnumber                  cname.vercel-dns.com.
+
+# --- Enceladus (DigitalOcean droplet) ---
+A      enceladus                           104.236.9.150
+CNAME  convex                              enceladus.alexgs.me.
+CNAME  skyreach                            enceladus.alexgs.me.
+CNAME  westwood                            enceladus.alexgs.me.
+
+# --- Clerk (sign-in and its email) for Convex, Skyreach and Westwood ---
+CNAME  accounts.convex                     accounts.clerk.services.
+CNAME  clerk.convex                        frontend-api.clerk.services.
+CNAME  clkmail.convex                      mail.kstktfjg8yx2.clerk.services.
+CNAME  clk._domainkey.convex               dkim1.kstktfjg8yx2.clerk.services.
+CNAME  clk2._domainkey.convex              dkim2.kstktfjg8yx2.clerk.services.
+
+CNAME  accounts.skyreach                   accounts.clerk.services.
+CNAME  clerk.skyreach                      frontend-api.clerk.services.
+CNAME  clkmail.skyreach                    mail.7il5lz1utg22.clerk.services.
+CNAME  clk._domainkey.skyreach             dkim1.7il5lz1utg22.clerk.services.
+CNAME  clk2._domainkey.skyreach            dkim2.7il5lz1utg22.clerk.services.
+
+CNAME  accounts.westwood                   accounts.clerk.services.
+CNAME  clerk.westwood                      frontend-api.clerk.services.
+CNAME  clkmail.westwood                    mail.59noq4x8k7ir.clerk.services.
+CNAME  clk._domainkey.westwood             dkim1.59noq4x8k7ir.clerk.services.
+CNAME  clk2._domainkey.westwood            dkim2.59noq4x8k7ir.clerk.services.
+
+# --- Email: Forward Email receives mail; Google may also send as alexgs.me ---
+MX     @                                   10 mx1.forwardemail.net.
+MX     @                                   10 mx2.forwardemail.net.
+TXT    @                                   forward-email-site-verification=xWuhmkrQQQ
+TXT    @                                   v=spf1 a mx include:spf.forwardemail.net include:_spf.google.com -all

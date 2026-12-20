@@ -18,7 +18,7 @@ Enceladus hosts personal web applications using Docker Compose with Traefik as a
 
 - DigitalOcean Droplet running Ubuntu 24.04
 - Docker and Docker Compose installed on the droplet
-- DNS records configured (A or CNAME records pointing to droplet IP)
+- DNS records for each service (see "DNS")
 - [Task](https://taskfile.dev) installed for task automation
 
 ## First-Time Setup
@@ -307,24 +307,41 @@ docker exec -i postgres pg_restore -U postgres -d <name> --no-owner \
 task db:create-app APP=<name>    # reapply the grants
 ```
 
-## DNS Configuration
+## DNS
 
-Each service requires a DNS record pointing to the Enceladus droplet:
+`alexgs.me` is registered at Namecheap, and its DNS is hosted on
+DigitalOcean (nameservers `ns1`/`ns2`/`ns3.digitalocean.com`).
+(`automatacodex.com` is still on Namecheap's DNS.)
 
-**Option 1 - A Record:**
+**The zone lives in git:** `dns/alexgs.me.records` lists every record, one
+per line. To change DNS, edit the file and apply it; don't edit records in
+the DigitalOcean panel, or the next `dns:diff` will report them as extra.
+
+```bash
+task dns:diff ZONE=alexgs.me     # what differs between the file and DigitalOcean
+task dns:apply ZONE=alexgs.me    # shows the changes, asks, then makes them
+task dns:check ZONE=alexgs.me    # ask DigitalOcean's nameserver for every record
+task dns:check ZONE=alexgs.me RESOLVER=1.1.1.1   # what the world sees
 ```
-convex.alexgs.me    A    <Enceladus IP>
+
+- `dns:apply` creates the zone if it's missing, creates missing records and
+  fixes TTLs. Records on DigitalOcean that aren't in the file are listed
+  and kept, unless you add `DELETE=yes`.
+- `dns:diff` and `dns:apply` need `DIGITALOCEAN_DNS_TOKEN` in `.env`: a
+  token with only the `domain` scopes, separate from the snapshot token.
+  `dns:check` needs no token.
+- The records include more than the droplet: the website (Vercel), Clerk's
+  sign-in and email records for each app, and email (Forward Email MX, SPF
+  and the Forward Email verification). Copy any change to those exactly.
+
+**A service on the droplet** gets a CNAME to `enceladus.alexgs.me.`, so the
+droplet's IP is in one place (`enceladus`'s A record):
+
+```
+CNAME  newapp                              enceladus.alexgs.me.
 ```
 
-**Option 2 - CNAME (recommended):**
-```
-enceladus.alexgs.me    A       <Enceladus IP>
-convex.alexgs.me       CNAME   enceladus.alexgs.me
-skyreach.alexgs.me     CNAME   enceladus.alexgs.me
-```
-
-Using CNAME records means you only need to update the IP in one place if it changes.
-
+## Troubleshooting
 ## Troubleshooting
 
 ### SSL Certificate Issues
@@ -365,7 +382,7 @@ To add another web application:
 2. Create `<service-name>.env.example` and `<service-name>.env` files
 3. Add Traefik labels for routing and TLS
 4. Add task commands to `Taskfile.yml`
-5. Configure DNS (A or CNAME record)
+5. Add a DNS record to `dns/alexgs.me.records` and `task dns:apply ZONE=alexgs.me` (see "DNS")
 6. Start with `task up`
 
 ## Application-Specific Notes
@@ -478,8 +495,11 @@ enceladus/
 │   └── traefik.yml       # Traefik configuration
 ├── letsencrypt/
 │   └── acme.json         # Let's Encrypt certificates (not committed)
+├── dns/
+│   └── alexgs.me.records  # DNS zone (task dns:*)
 └── scripts/
     ├── blockstore-snapshot*.sh   # Volume snapshot and prune (cron)
+    ├── dns.py                    # task dns:check / dns:diff / dns:apply
     ├── postgres-dump.sh          # Nightly database dumps (cron)
     └── postgres/
         ├── create-app-db.sh      # task db:create-app

@@ -69,6 +69,31 @@ tasks:
     cmds:
       - "docker exec -i postgres psql -U postgres -d {{.DB}} -At -F ' ' < {{.TASKFILE_DIR}}/scripts/postgres/row-counts.sql"
 
+  # --- DNS COMMANDS ---
+  # Zones live in dns/<zone>.records; see "DNS" in README.md.
+
+  dns:check:
+    desc: "Compare a nameserver's answers with dns/<zone>.records (ZONE=alexgs.me; NS=<server> or RESOLVER=<ip>, default ns1.digitalocean.com)"
+    requires:
+      vars: [ZONE]
+    cmds:
+      - python3 {{.TASKFILE_DIR}}/scripts/dns.py check {{.ZONE}} {{if .NS}}--ns {{.NS}}{{end}} {{if .RESOLVER}}--resolver {{.RESOLVER}}{{end}}
+
+  dns:diff:
+    desc: Show what differs between dns/<zone>.records and DigitalOcean (ZONE=alexgs.me)
+    requires:
+      vars: [ZONE]
+    cmds:
+      - python3 {{.TASKFILE_DIR}}/scripts/dns.py diff {{.ZONE}}
+
+  dns:apply:
+    desc: Make DigitalOcean match dns/<zone>.records, after showing the changes and asking (ZONE=alexgs.me; DELETE=yes to also delete records not in the file)
+    interactive: true
+    requires:
+      vars: [ZONE]
+    cmds:
+      - python3 {{.TASKFILE_DIR}}/scripts/dns.py apply {{.ZONE}} {{if eq .DELETE "yes"}}--delete{{end}}
+
   # --- OAUTH2-PROXY COMMANDS ---
 
   oauth2-proxy:logs:
