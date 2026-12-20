@@ -411,6 +411,51 @@ which warns that Postgres 18 is untested.
 image from v1.5.0 or earlier still runs Flyway in its entrypoint; as
 `westwood_app`, that succeeds when nothing is pending (tested).
 
+## Phase 3C: Move alexgs.me's DNS to DigitalOcean
+
+Namecheap stays the registrar; only the DNS hosting moves, so records
+can be managed from this repo. `automatacodex.com` stays on Namecheap's
+DNS for now and can follow the same steps later.
+
+**Repo changes**
+
+- `enceladus/dns/alexgs.me.records`: all 26 records, read from
+  Namecheap's nameserver on 2026-12-20 (the website on Vercel, the
+  droplet, Clerk's records for Convex, Skyreach and Westwood, and email:
+  Forward Email MX, SPF and verification TXT).
+- `enceladus/scripts/dns.py`, behind `task dns:check`, `dns:diff` and
+  `dns:apply`: compare a nameserver with the file; compare DigitalOcean
+  with the file; make DigitalOcean match it (shows the plan and asks;
+  never deletes without `DELETE=yes`).
+- `DIGITALOCEAN_DNS_TOKEN` in `.env`: a long-lived token with only the
+  `domain` scopes, separate from the snapshot token, so DNS can be
+  changed from the droplet later.
+
+**Switching**
+
+1. **(you)** Create the token in the DigitalOcean panel (custom scopes
+   `domain:create`, `domain:read`, `domain:update`, `domain:delete`) and
+   add it to `enceladus/.env` as `DIGITALOCEAN_DNS_TOKEN`. Save it in the
+   password manager.
+2. Update the checkout; `task dns:diff ZONE=alexgs.me` (expect: create
+   the zone and 26 records), then apply.
+3. `task dns:check ZONE=alexgs.me`: DigitalOcean's nameserver must
+   answer exactly as the file, and `NS=dns1.registrar-servers.com`
+   must still match too, so both providers agree.
+4. **(you)** At Namecheap, Domain → Nameservers → Custom DNS:
+   `ns1.digitalocean.com`, `ns2.digitalocean.com`,
+   `ns3.digitalocean.com`. DNSSEC must stay off (it is).
+5. Watch the switch spread (`dig NS alexgs.me @1.1.1.1`,
+   `task dns:check ZONE=alexgs.me RESOLVER=1.1.1.1` and `8.8.8.8`), and
+   check every site, a Clerk sign-in, and mail to an `@alexgs.me`
+   address. Both providers answer identically during the switch, so
+   there's no gap, however long resolvers cache the old nameservers.
+6. Leave the records at Namecheap untouched for a week; turn off
+   Namecheap's Dynamic DNS (unused).
+
+**Rollback:** set the nameservers at Namecheap back to "Namecheap
+BasicDNS". Its records are unchanged.
+
 ## Phase 4: oauth2-proxy for several apps
 
 **Repo changes**

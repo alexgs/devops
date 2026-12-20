@@ -72,6 +72,13 @@ labels:
 - `enceladus/scripts/postgres-dump.sh` (`cron:postgres-dump`, 05:45 UTC) dumps every database on `postgres` and `plausible_db` to `/mnt/blockstore/postgres-dumps/{shared,plausible}/`, 7 days kept, so each snapshot includes fresh dumps.
 - `enceladus/crontab.txt` is a reference copy. Changing it does nothing until the crontab on the droplet is edited to match.
 
+### DNS
+
+- `alexgs.me`'s DNS is on DigitalOcean (registrar: Namecheap). `automatacodex.com` is still on Namecheap's DNS.
+- The zone is `enceladus/dns/alexgs.me.records`, the source of truth. Change DNS by editing it, then `task dns:diff ZONE=alexgs.me` and `task dns:apply ZONE=alexgs.me` (on the droplet, which has `doctl` and `DIGITALOCEAN_DNS_TOKEN`). Don't edit records in the DigitalOcean panel.
+- `apply` never deletes a record unless given `DELETE=yes`; `dns:check` compares a nameserver's or resolver's answers with the file, with no token.
+- The zone carries email (Forward Email MX, SPF, verification TXT) and Clerk's records for each app; changes to those must be exact.
+
 ## Task Commands
 
 Run from `enceladus/` (on the droplet: `/home/alexgs/devops/enceladus`):
@@ -96,7 +103,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 ## Environment Files
 
-- `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `BLOCKSTORE_VOLUME_ID`).
+- `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `DIGITALOCEAN_DNS_TOKEN` for DNS, `BLOCKSTORE_VOLUME_ID`).
 - `enceladus/<service>.env`: one per service (including `postgres.env` for the superuser password).
 - Env files must be mode 600 (`chmod 600 .env *.env`).
 - Neither is committed. Each has a committed `*.env.example` template; keep the templates in step with what services expect.
@@ -115,7 +122,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 3. If it needs Postgres: join `db-net`, run `task db:create-app APP=<name>`, and give Flyway the `<name>_migrate` credentials and the app the `<name>_app` ones. Run Flyway as a one-shot `<name>-migrate` service the app `depends_on` with `condition: service_completed_successfully`, each with its own env file (see `westwood-migrate`).
 4. Add `<service>.env.example` if it needs configuration.
 5. Add `<service>:*` tasks to `Taskfile.yml`, following the existing ones.
-6. Add a DNS CNAME to `enceladus.alexgs.me`.
+6. Add a CNAME to `enceladus.alexgs.me.` in `enceladus/dns/alexgs.me.records`, then `task dns:apply ZONE=alexgs.me`.
 7. Update `enceladus/README.md` and the root `README.md`.
 
 ## In-Progress Work
