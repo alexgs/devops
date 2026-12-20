@@ -49,6 +49,32 @@ services:
       # upstream; anything else gets the redirect to GitHub.
       - "traefik.http.middlewares.oauth2-proxy.forwardauth.address=http://oauth2-proxy:4180/"
 
+  # Shared Postgres for Westwood, Moneypants and future apps: one database
+  # and two roles per app (`<app>_migrate` owns the schema, `<app>_app` has
+  # DML only), created with `task db:create-app APP=<name>`. Plausible keeps
+  # its own instance (plausible_db).
+  postgres:
+    image: postgres:18-alpine
+    container_name: postgres
+    restart: unless-stopped
+    env_file: postgres.env
+    volumes:
+      # Postgres 18 images keep data in /var/lib/postgresql/18/docker, so
+      # mount the parent (not .../data as the 16 containers do). This layout
+      # also allows a later `pg_upgrade --link`.
+      - /mnt/blockstore/postgres:/var/lib/postgresql
+    ports:
+      # Localhost only: for SSH tunnels (e.g. Westwood's x:bootstrap).
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - db-net
+
   plausible:
     image: ghcr.io/plausible/community-edition:v2.1.4
     container_name: plausible
@@ -123,9 +149,11 @@ services:
     restart: unless-stopped
     env_file: westwood.env
     depends_on:
-      - westwood-db
+      postgres:
+        condition: service_healthy
     networks:
       - webapp-net
+      - db-net
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.westwood.rule=Host(`westwood.alexgs.me`)"
@@ -133,6 +161,9 @@ services:
       - "traefik.http.routers.westwood.tls.certresolver=enceladus-resolver"
       - "traefik.http.services.westwood.loadbalancer.server.port=3000"
 
+  # Westwood's old database, no longer used: Westwood moved to `postgres`.
+  # Kept running, untouched, as a rollback until it's removed in a
+  # follow-up PR (see docs/enceladus-restructure-plan.md, Phase 3).
   westwood-db:
     image: postgres:16-alpine
     container_name: westwood-db
@@ -140,8 +171,6 @@ services:
     env_file: westwood-db.env
     volumes:
       - /mnt/blockstore/westwood-db-data:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:5432:5432"
     networks:
       - webapp-net
 
@@ -182,3 +211,9 @@ networks:
   webapp-net:
     driver: bridge
     name: webapp-net
+  # Postgres and the services that use it. Not `internal: true`: Docker
+  # publishes no host ports for a container that is only on internal
+  # networks, and postgres needs 127.0.0.1:5432.
+  db-net:
+    driver: bridge
+    name: db-net

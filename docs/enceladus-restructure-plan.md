@@ -185,13 +185,19 @@ once, before the database move:
    docker run -d --rm --name restore-test --network none \
      -v /mnt/restore-test/westwood-db-data:/var/lib/postgresql/data \
      postgres:16-alpine
-   docker exec restore-test psql -U westwood -d westwood -c 'SELECT count(*) FROM x_tokens;'
+   docker exec restore-test psql -U westwood -d westwood -c 'SELECT count(*) FROM account_credentials;'
    ```
 4. Clean up: `docker stop restore-test`,
    `sudo umount /mnt/restore-test`, detach and delete the volume in the
    panel.
 5. Check `df -h /mnt/blockstore`: Phase 3 briefly holds the old Westwood
    data, the new instance, a migration dump and the nightly dumps.
+
+**Done 2026-12-20** from `pre-restructure-phase2-20261220-162041`:
+Westwood's Postgres replayed its WAL and started, and all 14 tables
+matched the live database exactly; Plausible's Postgres also started,
+with the same sites and users. (Westwood has no `x_tokens` table any
+more; its tokens appear to be in `account_credentials`.)
 
 ## Phase 3: Shared Postgres, then move Westwood onto it
 
@@ -206,9 +212,13 @@ once, before the database move:
     can join it as external);
   - `westwood` joins `db-net` (and stays on `webapp-net` for Traefik),
     with `depends_on: postgres: condition: service_healthy`;
-  - `westwood-db` is removed in this PR's second commit, after the move
-    has been checked (see below).
+  - `westwood-db` stays, untouched and running, as the rollback, but
+    loses its `127.0.0.1:5432` publish to `postgres`. A follow-up PR
+    removes it after two weeks (see "Phase 3 follow-up").
 - `postgres.env.example`: `POSTGRES_PASSWORD` only.
+- Role passwords must be URL-safe (`[A-Za-z0-9._~-]`, 24+ characters):
+  Westwood's entrypoint splits `DATABASE_URL` without URL-decoding it,
+  and the same goes for JDBC URLs.
 - `scripts/postgres/create-app-db.sh` behind
   `task db:create-app APP=<name>`. Idempotent; prompts for both
   passwords and never writes them anywhere. It:
@@ -249,8 +259,8 @@ once, before the database move:
     `pg_dump -Fc`, plus `pg_dumpall --globals-only` (roles, with
     password hashes);
   - does the same for the `plausible_db` container, using that
-    container's own Postgres 16 tools, with file names prefixed
-    `plausible_db-` so the two instances' dumps can't be confused;
+    container's own Postgres 16 tools; each instance has its own folder
+    (`shared/`, `plausible/`), so their dumps can't be confused;
   - a failure on one instance or database doesn't skip the others, but
     the script still exits non-zero so the failure shows in
     `~/cron.log`;
@@ -262,62 +272,89 @@ once, before the database move:
     pattern only.
 - `crontab.txt`: `45 5 * * *` for `cron:postgres-dump`.
 - `Taskfile.yml`: `db:psql` (superuser), `db:create-app`,
-  `db:dump` (run the dump by hand), and `westwood:db:psql` now connects
-  to `postgres` as `westwood_app`.
-- `westwood.env.example`: `DATABASE_URL` points at host `postgres`.
+  `db:dump` (run the dump by hand), `db:row-counts`, and
+  `westwood:db:psql` now connects to `postgres` as `westwood_app`.
+- `westwood.env.example` (new; there was none): `DATABASE_URL` points at
+  host `postgres`. The live `westwood.env` also has `FLYWAY_*` and
+  `POSTGRES_*` variables that nothing reads (the entrypoint passes
+  Flyway's URL, user and password as flags); the template leaves them
+  out.
 - `enceladus/README.md`: a "Shared Postgres" section (adding an app,
   dumps, restore from a dump), Westwood's section updated, directory
   tree updated.
 
-**Moving Westwood** (short downtime)
+**Moving Westwood** (short downtime). Steps marked **(you)** involve
+passwords, so the operator does them; the rest can be run over SSH.
 
-1. `task blockstore:snapshot NAME=pre-restructure-phase3`.
-2. `mkdir -p /mnt/blockstore/postgres /mnt/blockstore/migration`.
-3. Stop the app: `docker compose stop westwood`.
-4. Record the old row counts and dump:
+Before starting:
+
+1. **(you)** Create `enceladus/postgres.env` from the template, with a
+   new superuser password, and `chmod 600` it. Generate the two
+   Westwood role passwords too. Save all three in the password manager.
+2. **(you)** Create the dumps folder:
    ```bash
-   docker exec -i westwood-db psql -U westwood -d westwood -At \
-     < scripts/postgres/row-counts.sql > /mnt/blockstore/migration/westwood-counts-old.txt
-   docker exec westwood-db pg_dump -U westwood -Fc westwood \
-     > /mnt/blockstore/migration/westwood.dump
+   sudo mkdir -p /mnt/blockstore/postgres-dumps
+   sudo chown alexgs:alexgs /mnt/blockstore/postgres-dumps
+   sudo chmod 700 /mnt/blockstore/postgres-dumps
    ```
-5. Stop the old database (`docker compose stop westwood-db`) to free
-   host port 5432, then `docker compose up -d postgres`.
-6. `task db:create-app APP=westwood`.
-7. Restore as the owner role, stopping at the first error:
+
+Then, with `M=/mnt/blockstore/postgres-dumps/migration-westwood`:
+
+3. `task blockstore:snapshot NAME=pre-restructure-phase3` (the task
+   exists from Phase 2).
+4. Update the checkout to the merged PR. Nothing restarts until a
+   `docker compose up`.
+5. Stop the app: `docker compose stop westwood`.
+6. Record the old row counts and dump:
+   ```bash
+   mkdir -p $M
+   docker exec -i westwood-db psql -U westwood -d westwood -At -F ' ' \
+     < scripts/postgres/row-counts.sql > $M/counts-old.txt
+   docker exec westwood-db pg_dump -U westwood -Fc westwood > $M/westwood.dump
+   ```
+7. `docker compose up -d westwood-db postgres`: recreates `westwood-db`
+   without the host port, and starts `postgres`. Wait until
+   `docker ps` shows `postgres` healthy.
+8. **(you)** `task db:create-app APP=westwood`, entering the two role
+   passwords.
+9. Restore as the owner role, stopping at the first error, then reapply
+   the grants and compare row counts:
    ```bash
    docker exec -i postgres pg_restore -U postgres -d westwood \
-     --no-owner --no-acl --role=westwood_migrate --exit-on-error \
-     < /mnt/blockstore/migration/westwood.dump
+     --no-owner --no-acl --role=westwood_migrate --exit-on-error < $M/westwood.dump
+   task db:create-app APP=westwood </dev/null     # roles exist: no prompts
+   task db:row-counts DB=westwood > $M/counts-new.txt
+   diff $M/counts-old.txt $M/counts-new.txt        # must be empty
    ```
-8. Run `task db:create-app APP=westwood` again, so the restored tables
-   and sequences get their grants.
-9. Compare row counts:
-   ```bash
-   docker exec -i postgres psql -U postgres -d westwood -At \
-     < scripts/postgres/row-counts.sql > /mnt/blockstore/migration/westwood-counts-new.txt
-   diff /mnt/blockstore/migration/westwood-counts-{old,new}.txt
-   ```
-   The diff must be empty.
-10. Until Phase 3b, Westwood runs Flyway in its own entrypoint, so it
-    connects as **`westwood_migrate`**: set `DATABASE_URL` in
-    `westwood.env` to
-    `postgresql://westwood_migrate:<password>@postgres:5432/westwood`.
-11. `docker compose up -d westwood`; check `task westwood:logs` (Flyway
-    should report the schema up to date), sign in, and confirm mining
-    still works.
-12. `task db:dump`, and check the files in
-    `/mnt/blockstore/postgres-dumps`: one for `westwood`, one for the
-    shared instance's globals, and the `plausible_db-` ones.
-13. Merge the second commit (removes `westwood-db`), then
-    `docker compose up -d --remove-orphans`.
-14. After two weeks without trouble: delete
-    `/mnt/blockstore/westwood-db-data`, `westwood-db.env` and
-    `/mnt/blockstore/migration`.
+10. **(you)** In `westwood.env`, set
+    `DATABASE_URL=postgresql://westwood_migrate:<password>@postgres:5432/westwood`.
+    Until Phase 3b, Westwood runs Flyway in its own entrypoint with
+    these credentials, so it needs the owner role. Optionally delete
+    the unused `FLYWAY_*` and `POSTGRES_*` lines.
+11. `docker compose up -d`: recreates `westwood` on `db-net`. Check
+    `task westwood:logs` (Flyway should find the schema up to date),
+    that `westwood.alexgs.me` loads and signs in, and that mining works.
+12. `task db:dump`, and check `/mnt/blockstore/postgres-dumps/shared/`
+    (`westwood-*.dump`, `globals-*.sql`) and `plausible/`.
+13. Add the 05:45 `cron:postgres-dump` line to the crontab (see
+    `crontab.txt`); the next morning, check `~/cron.log`.
 
-**Rollback** (until step 14): stop `postgres`, put the old
-`DATABASE_URL` (host `westwood-db`, user `westwood`) back in
-`westwood.env`, revert the compose change, `task up`.
+**Rollback** (until the follow-up): put the old `DATABASE_URL` (host
+`westwood-db`, user `westwood`) back in `westwood.env` and
+`docker compose up -d --no-deps westwood` (`--no-deps`, so it doesn't
+wait for `postgres` to be healthy, in case `postgres` is the problem). `westwood-db` is still running, on
+`webapp-net`, with its data untouched since step 5.
+
+## Phase 3 follow-up: remove `westwood-db`
+
+After two weeks without trouble:
+
+- Remove the `westwood-db` service from `docker-compose.yml`, and the
+  `westwood-db.env` note from the README; deploy with
+  `docker compose up -d --remove-orphans`.
+- On the droplet: delete `westwood-db.env`,
+  `/mnt/blockstore/westwood-db-data` (needs `sudo`) and
+  `/mnt/blockstore/postgres-dumps/migration-westwood`.
 
 ## Phase 3b: Westwood uses its app role
 
@@ -336,8 +373,9 @@ pattern:
     condition: service_completed_successfully`;
   - `westwood.env`'s `DATABASE_URL` switches to `westwood_app`;
   - `westwood:update` pulls both images;
-  - README: the bootstrap tunnel's `DATABASE_URL` uses `westwood_app`
-    (it only inserts into `x_tokens`).
+  - the entrypoint must stop deriving Flyway's credentials from
+    `DATABASE_URL` (today it passes them as flags, overriding any
+    `FLYWAY_*` variables).
 
 This can land any time after Phase 3. No data moves.
 

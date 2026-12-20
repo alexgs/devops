@@ -27,3 +27,6 @@
 
 !/daphnis/backup/README.md
 !/daphnis/letsencrypt/README.md
+
+# SQL that belongs in the repo (the *.sql rule above is for dumps)
+!/enceladus/scripts/**/*.sql
