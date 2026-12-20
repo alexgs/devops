@@ -44,6 +44,7 @@ cp skyreach.env.example skyreach.env
 cp oauth2-proxy.env.example oauth2-proxy.env
 cp postgres.env.example postgres.env
 cp westwood.env.example westwood.env
+cp westwood-migrate.env.example westwood-migrate.env
 
 # Edit environment files and add your actual API keys and secrets
 nano convex.env
@@ -51,6 +52,7 @@ nano skyreach.env
 nano oauth2-proxy.env
 nano postgres.env
 nano westwood.env
+nano westwood-migrate.env
 
 # The env files hold secrets: make them readable only by you
 chmod 600 .env *.env
@@ -406,11 +408,12 @@ in the database before live mining works.
 **Key details:**
 - Database `westwood` on the shared Postgres instance (see "Shared
   Postgres"), roles `westwood_migrate` and `westwood_app`
-- Flyway migrations run in the container entrypoint, with the same
-  credentials as the app (`DATABASE_URL`) — slow or failing migrations
-  block container start. So for now the app connects as
-  `westwood_migrate`; it moves to `westwood_app` once Westwood has a
-  separate migrations service (Phase 3b of the restructure plan)
+- Two images: the app (`ghcr.io/alexgs/westwood`) connects as
+  `westwood_app` (`westwood.env`), which can only read and write rows.
+  Migrations run from `ghcr.io/alexgs/westwood-migrations` in the one-shot
+  `westwood-migrate` service, as `westwood_migrate` (`westwood-migrate.env`),
+  every time compose starts `westwood`; a failed migration keeps
+  `westwood` from starting
 - The old `westwood-db` container is still running but unused, as a
   rollback, until a follow-up PR removes it
 - Sign-in via Clerk hosted UI (production Clerk app, separate from dev)
@@ -433,7 +436,8 @@ live mining works from the deployed instance.
 
 **Deploy updates:**
 ```bash
-task westwood:update
+task westwood:update     # pulls both images, migrates, restarts Westwood
+task westwood:migrate    # run the migrations alone and show their output
 ```
 
 **View logs:**
@@ -449,11 +453,12 @@ task westwood:db:psql
 **Troubleshooting:**
 If `westwood.alexgs.me` returns 502:
 1. Check container status: `docker ps | grep westwood`
-2. Check logs: `task westwood:logs` — Flyway migration failures will
-   surface here
-3. Verify the database is up: `docker ps | grep postgres` (it should
+2. Check the migrations: `docker compose logs westwood-migrate` — a
+   failed migration stops `westwood` from starting
+3. Check logs: `task westwood:logs`
+4. Verify the database is up: `docker ps | grep postgres` (it should
    say "healthy")
-4. Check Traefik routing: `task traefik:logs`
+5. Check Traefik routing: `task traefik:logs`
 
 If `westwood.alexgs.me` loads but mining fails:
 1. Confirm the account and its tokens exist: `task westwood:db:psql`,

@@ -339,11 +339,24 @@ Then, with `M=/mnt/blockstore/postgres-dumps/migration-westwood`:
 13. Add the 05:45 `cron:postgres-dump` line to the crontab (see
     `crontab.txt`); the next morning, check `~/cron.log`.
 
-**Rollback** (until the follow-up): put the old `DATABASE_URL` (host
-`westwood-db`, user `westwood`) back in `westwood.env` and
-`docker compose up -d --no-deps westwood` (`--no-deps`, so it doesn't
-wait for `postgres` to be healthy, in case `postgres` is the problem). `westwood-db` is still running, on
-`webapp-net`, with its data untouched since step 5.
+**Rollback** (until the follow-up): point `DATABASE_URL` back at
+`westwood-db` as user `westwood`, and start Westwood without waiting for
+`postgres` or `westwood-migrate` (`--no-deps`, in case one of them is the
+problem). `westwood-db` is still running, on `webapp-net`, with its data
+untouched since step 5. The old password is `POSTGRES_PASSWORD` in
+`westwood-db.env` (URL-safe), so the URL can be rebuilt without typing it:
+
+```bash
+cd ~/devops/enceladus
+cp -p westwood.env westwood.env.shared-postgres    # keep the current version
+pw=$(sed -n 's/^POSTGRES_PASSWORD=//p' westwood-db.env)
+sed -i "s#^DATABASE_URL=.*#DATABASE_URL=postgresql://westwood:${pw}@westwood-db:5432/westwood#" westwood.env
+unset pw
+docker compose up -d --no-deps westwood
+```
+
+Anything Westwood wrote to the shared instance after step 5 would be
+missing; it can be brought back from a dump of the shared instance.
 
 ## Phase 3 follow-up: remove `westwood-db`
 
@@ -358,26 +371,45 @@ After two weeks without trouble:
 
 ## Phase 3b: Westwood uses its app role
 
-Needs a change in the Westwood repo, which runs Flyway in its container
-entrypoint with its single `DATABASE_URL`. Follow the Moneypants
-pattern:
+Westwood's entrypoint ran Flyway with credentials taken from
+`DATABASE_URL` (as flags, so `FLYWAY_*` variables were ignored), which
+forced the app to run as the schema owner. It also used Flyway 10.22,
+which warns that Postgres 18 is untested.
 
-- **Westwood repo:** CI builds a `ghcr.io/alexgs/westwood-migrations`
-  image (Flyway plus the SQL files, `flyway clean` disabled). The app
-  entrypoint stops running Flyway.
+- **Westwood repo** (spec and plan 35, `migrations-image`, PR #52):
+  a `ghcr.io/alexgs/westwood-migrations` image (Flyway 13.15.0 with the
+  migrations baked in, configured by `FLYWAY_*`, clean disabled); the
+  app image loses Flyway, the JRE and its entrypoint (1.7GB → 1.08GB); a
+  release builds and pushes both images with the same tags. Released as
+  1.5.1.
 - **This repo:**
-  - new one-shot `westwood-migrate` service (`restart: "no"`, on
-    `db-net`) with its own `westwood-migrate.env` holding only the
-    `FLYWAY_*` variables for `westwood_migrate`;
-  - `westwood` gets `depends_on: westwood-migrate:
-    condition: service_completed_successfully`;
-  - `westwood.env`'s `DATABASE_URL` switches to `westwood_app`;
-  - `westwood:update` pulls both images;
-  - the entrypoint must stop deriving Flyway's credentials from
-    `DATABASE_URL` (today it passes them as flags, overriding any
-    `FLYWAY_*` variables).
+  - one-shot `westwood-migrate` service (`westwood-migrations:latest`,
+    `restart: "no"`, on `db-net`, waits for `postgres`), with its own
+    `westwood-migrate.env` holding only the `FLYWAY_*` settings for
+    `westwood_migrate`;
+  - `westwood` waits for it with `condition:
+    service_completed_successfully`;
+  - `westwood.env.example`'s `DATABASE_URL` uses `westwood_app`;
+  - `westwood:update` pulls both images; new `westwood:migrate`.
 
-This can land any time after Phase 3. No data moves.
+**Deploying** (only after the Westwood release has pushed both images):
+
+1. Check the droplet can pull the new, private package:
+   `docker pull ghcr.io/alexgs/westwood-migrations:latest`.
+2. Snapshot: `task blockstore:snapshot NAME=pre-restructure-phase3b`.
+3. **(you)** Create `westwood-migrate.env` from the template, with the
+   `westwood_migrate` password, mode 600.
+4. Update the checkout; `docker compose pull westwood westwood-migrate`.
+5. `task westwood:migrate`: must say the schema is up to date.
+6. **(you)** In `westwood.env`, switch `DATABASE_URL` to
+   `postgresql://westwood_app:<password>@postgres:5432/westwood`.
+7. `docker compose up -d westwood`; check it's healthy, signs in, mines,
+   and that `pg_stat_activity` shows only `westwood_app` connected.
+
+**Rollback:** put `westwood_migrate` back in `westwood.env`'s
+`DATABASE_URL` and `docker compose up -d --no-deps westwood`. An app
+image from v1.5.0 or earlier still runs Flyway in its entrypoint; as
+`westwood_app`, that succeeds when nothing is pending (tested).
 
 ## Phase 4: oauth2-proxy for several apps
 
