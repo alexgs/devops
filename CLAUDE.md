@@ -22,14 +22,16 @@ Infrastructure-as-code for personal web apps on one DigitalOcean Droplet, **Ence
 | `webserver` | `traefik:3.6` | Reverse proxy. Ports 80/443; dashboard on `127.0.0.1:8080` only. |
 | `convex` | `ghcr.io/alexgs/convex:latest` | `convex.alexgs.me`, port 4322 |
 | `skyreach` | `ghcr.io/alexgs/skyreach:main` | `skyreach.alexgs.me`, port 4321; data baked into the image |
-| `postgres` | `postgres:18-alpine` | Shared Postgres for Westwood and future apps; on `db-net` only; `127.0.0.1:5432` for SSH tunnels |
+| `postgres` | `postgres:18-alpine` | Shared Postgres for Westwood, Moneypants and future apps; on `db-net` only; `127.0.0.1:5432` for SSH tunnels |
 | `westwood` | `ghcr.io/alexgs/westwood:latest` | `westwood.alexgs.me`, port 3000; database `westwood` on `postgres`, as `westwood_app` |
 | `westwood-migrate` | `ghcr.io/alexgs/westwood-migrations:latest` | One-shot Flyway run, as `westwood_migrate`, before every start of `westwood` |
 | `westwood-db` | `postgres:16-alpine` | Westwood's **old** database, unused; kept running as a rollback until a follow-up PR removes it |
 | `plausible` | `ghcr.io/plausible/community-edition` | `analytics.automatacodex.com`, port 8000 |
 | `plausible_db` | `postgres:16-alpine` | Plausible's own Postgres |
 | `plausible_events_db` | `clickhouse/clickhouse-server` | Plausible's events; memory capped at 1g |
-| `oauth2-proxy` | `quay.io/oauth2-proxy/oauth2-proxy` | GitHub sign-in at `auth.alexgs.me` through Traefik forward-auth, for any `*.alexgs.me` app (cookie on `.alexgs.me`); passes `X-Auth-Request-Email`; no app uses it right now |
+| `moneypants` | `ghcr.io/alexgs/moneypants:${MONEYPANTS_TAG}` | `moneypants.alexgs.me`, port 3000; behind oauth2-proxy, plus an `X-Proxy-Secret` header from Traefik; database `moneypants` on `postgres`, as `moneypants_app` |
+| `moneypants-migrate` | `ghcr.io/alexgs/moneypants-migrations:${MONEYPANTS_TAG}` | One-shot Flyway run, as `moneypants_migrate`, before every start of `moneypants` |
+| `oauth2-proxy` | `quay.io/oauth2-proxy/oauth2-proxy` | GitHub sign-in at `auth.alexgs.me` through Traefik forward-auth, for any `*.alexgs.me` app (cookie on `.alexgs.me`); passes `X-Auth-Request-Email`; used by Moneypants |
 | `whoami` | `traefik/whoami` | Test page behind oauth2-proxy at `whoami.alexgs.me`; profile `test`, off by default (`task auth:test-up` / `auth:test-down`) |
 
 ### Traefik
@@ -87,11 +89,11 @@ Run from `enceladus/` (on the droplet: `/home/alexgs/devops/enceladus`):
 ```bash
 task up                      # docker compose up -d
 task down                    # docker compose down --remove-orphans
-task <app>:logs              # follow logs (convex, skyreach, westwood, oauth2-proxy, traefik)
-task <app>:restart           # convex, skyreach, westwood
-task <app>:shell             # convex, skyreach, westwood
+task <app>:logs              # follow logs (convex, skyreach, westwood, moneypants, oauth2-proxy, traefik)
+task <app>:restart           # convex, skyreach, westwood, moneypants
+task <app>:shell             # convex, skyreach, westwood, moneypants
 task <app>:update            # pull the latest image and recreate the service
-task westwood:db:psql        # psql into Westwood's database, as westwood_app
+task <app>:db:psql           # psql into westwood's or moneypants' database, as <app>_app
 task db:psql [DB=<name>]     # psql into the shared instance as the superuser
 task db:create-app APP=<name>   # create/update an app's database and roles
 task db:dump                 # dump every database now
@@ -104,7 +106,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 ## Environment Files
 
-- `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `DIGITALOCEAN_DNS_TOKEN` for DNS, `BLOCKSTORE_VOLUME_ID`).
+- `enceladus/.env`: shared variables (`DIGITALOCEAN_ACCESS_TOKEN` for snapshots, `DIGITALOCEAN_DNS_TOKEN` for DNS, `BLOCKSTORE_VOLUME_ID`), plus values compose interpolates into more than one place: `MONEYPANTS_PROXY_SECRET` (Traefik label and app variable) and `MONEYPANTS_TAG` (both Moneypants images).
 - `enceladus/<service>.env`: one per service (including `postgres.env` for the superuser password).
 - Env files must be mode 600 (`chmod 600 .env *.env`).
 - Neither is committed. Each has a committed `*.env.example` template; keep the templates in step with what services expect.
@@ -128,7 +130,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 ## In-Progress Work
 
-`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, Moneypants). Update this file when a phase changes something it describes.
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`). Update this file when a phase changes something it describes.
 
 ## Conventions
 
