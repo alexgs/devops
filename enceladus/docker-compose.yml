@@ -78,6 +78,54 @@ services:
       - "traefik.http.routers.whoami.middlewares=oauth2-proxy@docker"
       - "traefik.http.services.whoami.loadbalancer.server.port=80"
 
+  # Moneypants: envelope budgeting, behind oauth2-proxy. Its reference
+  # compose file is docker-compose.prod.yml in the Moneypants repo; keep the
+  # two in step. MONEYPANTS_TAG (in .env) picks the tag for both images:
+  # `latest`, or a short commit SHA to pin a release or roll back.
+  moneypants:
+    image: ghcr.io/alexgs/moneypants:${MONEYPANTS_TAG:-latest}
+    container_name: moneypants
+    restart: unless-stopped
+    env_file: moneypants.env
+    environment:
+      NODE_ENV: production
+      # The same value Traefik adds as X-Proxy-Secret (label below), so the
+      # app refuses any request that didn't come through Traefik. Without
+      # it, the app refuses to start.
+      AUTH_PROXY_SECRET: ${MONEYPANTS_PROXY_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # As for westwood: a failed migration keeps moneypants from starting.
+      moneypants-migrate:
+        condition: service_completed_successfully
+    networks:
+      - webapp-net
+      - db-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.moneypants.rule=Host(`moneypants.alexgs.me`)"
+      - "traefik.http.routers.moneypants.tls=true"
+      - "traefik.http.routers.moneypants.tls.certresolver=enceladus-resolver"
+      # Sign-in first, then the secret that proves the request came through
+      # Traefik.
+      - "traefik.http.routers.moneypants.middlewares=oauth2-proxy@docker,moneypants-proxy-secret@docker"
+      - "traefik.http.middlewares.moneypants-proxy-secret.headers.customrequestheaders.X-Proxy-Secret=${MONEYPANTS_PROXY_SECRET}"
+      - "traefik.http.services.moneypants.loadbalancer.server.port=3000"
+
+  # Moneypants' migrations: Flyway, run once before moneypants starts, as
+  # the schema owner `moneypants_migrate` (see westwood-migrate).
+  moneypants-migrate:
+    image: ghcr.io/alexgs/moneypants-migrations:${MONEYPANTS_TAG:-latest}
+    container_name: moneypants-migrate
+    restart: "no"
+    env_file: moneypants-migrate.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+
   # Shared Postgres for Westwood, Moneypants and future apps: one database
   # and two roles per app (`<app>_migrate` owns the schema, `<app>_app` has
   # DML only), created with `task db:create-app APP=<name>`. Plausible keeps

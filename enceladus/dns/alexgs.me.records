@@ -24,6 +24,7 @@ CNAME  convex                              enceladus.alexgs.me.
 CNAME  skyreach                            enceladus.alexgs.me.
 CNAME  westwood                            enceladus.alexgs.me.
 CNAME  auth                                enceladus.alexgs.me.
+CNAME  moneypants                          enceladus.alexgs.me.
 CNAME  whoami                              enceladus.alexgs.me.
 
 # --- Clerk (sign-in and its email) for Convex, Skyreach and Westwood ---
