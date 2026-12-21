@@ -101,6 +101,16 @@ tasks:
       - "docker compose logs -f oauth2-proxy"
     desc: Follow logs for oauth2-proxy (forward-auth) service
 
+  auth:test-up:
+    cmds:
+      - docker compose --profile test up -d whoami
+    desc: Start the whoami test page at https://whoami.alexgs.me, behind oauth2-proxy
+
+  auth:test-down:
+    cmds:
+      - docker compose --profile test rm -sf whoami
+    desc: Stop and remove the whoami test page
+
   # --- SKYREACH COMMANDS ---
 
   skyreach:logs:

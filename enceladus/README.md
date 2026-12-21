@@ -8,7 +8,7 @@ Enceladus hosts personal web applications using Docker Compose with Traefik as a
 
 **Current services:**
 - **Convex**: Conversation archive application (`convex.alexgs.me`)
-- **oauth2-proxy**: GitHub sign-in for apps without their own auth, via Traefik forward-auth. No app uses it at the moment; it moves to `auth.alexgs.me` in Phase 4 of [the restructure plan](../docs/enceladus-restructure-plan.md)
+- **oauth2-proxy**: GitHub sign-in (`auth.alexgs.me`) for apps without their own, via Traefik forward-auth. No app uses it at the moment (see "oauth2-proxy")
 - **Plausible**: Web analytics (`analytics.automatacodex.com`), with its own Postgres and ClickHouse containers
 - **Skyreach**: D&D campaign website (`skyreach.alexgs.me`)
 - **Traefik**: Reverse proxy with automatic HTTPS
@@ -76,7 +76,7 @@ removes it, the unused `westwood-db` service still needs a
 - Clerk authentication keys (production keys from dashboard.clerk.com)
 
 **Required credentials for oauth2-proxy:**
-- GitHub OAuth app client ID and secret (callback URL `https://signals.alexgs.me/oauth2/callback` until Phase 4 of the restructure plan changes it)
+- GitHub OAuth app client ID and secret (callback URL `https://auth.alexgs.me/oauth2/callback`)
 - Cookie secret: `openssl rand -base64 32 | tr -- '+/' '-_'`
 
 ### 3. Create Let's Encrypt Storage
@@ -306,6 +306,47 @@ docker exec -i postgres pg_restore -U postgres -d <name> --no-owner \
   < /mnt/blockstore/postgres-dumps/shared/<name>-<timestamp>.dump
 task db:create-app APP=<name>    # reapply the grants
 ```
+
+## oauth2-proxy
+
+GitHub sign-in for any app on `*.alexgs.me` that has none of its own.
+Only the `alexgs` GitHub account can sign in.
+
+**How it works:** Traefik's `oauth2-proxy` forward-auth middleware asks
+oauth2-proxy about every request to a protected app. A signed-in request
+gets a 202 and goes on to the app, with `X-Auth-Request-Email` set to the
+user's email. Anyone else is sent to GitHub, which calls back to
+`https://auth.alexgs.me/oauth2/callback`, and from there back to the page
+they asked for. The session cookie is set for `.alexgs.me`, so one sign-in
+covers every protected app for 7 days.
+
+**Putting an app behind it:** a DNS record (see "DNS") and one label on
+the app's router:
+
+```yaml
+- "traefik.http.routers.<app>.middlewares=oauth2-proxy@docker"
+```
+
+Nothing changes at GitHub or in oauth2-proxy.
+
+**Trusting the identity header:** Traefik deletes any
+`X-Auth-Request-Email` a client sends before adding the real one, so a
+browser can't forge it. But every container on `webapp-net` can reach an
+app directly, so an app that relies on the header should also require a
+secret only Traefik adds (Moneypants does this with `X-Proxy-Secret`).
+
+**Testing sign-in:** `task auth:test-up` starts a page at
+`https://whoami.alexgs.me`, behind the middleware, that shows every header
+it receives. `task auth:test-down` removes it. It's off by default.
+
+**Notes:**
+- The session cookie also reaches the apps that don't use oauth2-proxy
+  (Convex, Skyreach, Westwood). It's encrypted, and they ignore it.
+- After sign-in, oauth2-proxy only redirects to `*.alexgs.me`
+  (`OAUTH2_PROXY_WHITELIST_DOMAINS`); any other target lands on
+  `auth.alexgs.me` instead.
+- Apps on another domain (e.g. `automatacodex.com`) can't share this
+  cookie, and would need their own oauth2-proxy.
 
 ## DNS
 

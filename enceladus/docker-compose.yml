@@ -39,15 +39,44 @@ services:
       - webapp-net
     labels:
       - "traefik.enable=true"
-      # Sign-in and callback endpoints. This rule is longer than the app's,
-      # so Traefik gives it priority for /oauth2/ paths.
-      - "traefik.http.routers.oauth2-proxy.rule=Host(`signals.alexgs.me`) && PathPrefix(`/oauth2/`)"
+      # One sign-in host for every app: GitHub's callback comes back here,
+      # and the session cookie is set for all of .alexgs.me
+      # (oauth2-proxy.env), so an app needs only the middleware below.
+      - "traefik.http.routers.oauth2-proxy.rule=Host(`auth.alexgs.me`)"
       - "traefik.http.routers.oauth2-proxy.tls=true"
       - "traefik.http.routers.oauth2-proxy.tls.certresolver=enceladus-resolver"
       - "traefik.http.services.oauth2-proxy.loadbalancer.server.port=4180"
-      # Forward-auth middleware. Signed-in requests get a 202 from the static
-      # upstream; anything else gets the redirect to GitHub.
+      # Forward-auth middleware, for any app's router:
+      #   traefik.http.routers.<app>.middlewares=oauth2-proxy@docker
+      # Signed-in requests get a 202 from the static upstream; anything else
+      # gets the redirect to GitHub.
       - "traefik.http.middlewares.oauth2-proxy.forwardauth.address=http://oauth2-proxy:4180/"
+      # The signed-in user's email, passed on to the app. Traefik first
+      # deletes any copy of this header the client sent, so an app can trust
+      # it (as long as it also checks the request came through Traefik; see
+      # Moneypants' X-Proxy-Secret). Apps that don't read it are unaffected.
+      - "traefik.http.middlewares.oauth2-proxy.forwardauth.authResponseHeaders=X-Auth-Request-Email"
+
+  # A test page behind oauth2-proxy, off by default (profile "test"):
+  #   task auth:test-up / task auth:test-down
+  # https://whoami.alexgs.me then shows every header the app behind the
+  # middleware receives, including X-Auth-Request-Email.
+  whoami:
+    image: traefik/whoami:v1.11
+    container_name: whoami
+    profiles: ["test"]
+    restart: "no"
+    depends_on:
+      - oauth2-proxy
+    networks:
+      - webapp-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.whoami.rule=Host(`whoami.alexgs.me`)"
+      - "traefik.http.routers.whoami.tls=true"
+      - "traefik.http.routers.whoami.tls.certresolver=enceladus-resolver"
+      - "traefik.http.routers.whoami.middlewares=oauth2-proxy@docker"
+      - "traefik.http.services.whoami.loadbalancer.server.port=80"
 
   # Shared Postgres for Westwood, Moneypants and future apps: one database
   # and two roles per app (`<app>_migrate` owns the schema, `<app>_app` has
