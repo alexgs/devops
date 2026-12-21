@@ -29,9 +29,13 @@ docs match the droplet after every merge.
 | 3. Shared Postgres, Westwood moved, nightly dumps | Deployed 2026-12-20; first nightly dump 2026-12-21 OK |
 | 3 follow-up: remove `westwood-db` | Due around 2027-01-03 |
 | 3b. Westwood on its app role (Westwood 1.5.1) | Deployed 2026-12-20 |
-| 3C. alexgs.me's DNS on DigitalOcean | Nameservers switched 2026-12-21 |
-| 4. oauth2-proxy at `auth.alexgs.me` | In progress |
-| 5. Moneypants | Not started |
+| 3C. alexgs.me's DNS on DigitalOcean | Deployed 2026-12-21; Namecheap's records kept as fallback until about 2026-12-28 |
+| 4. oauth2-proxy at `auth.alexgs.me` | Deployed 2026-12-21; checked in a browser (GitHub sign-in, email header, cookie domain, forged header) |
+| 5. Moneypants | Not started; run from the Moneypants project |
+
+The `pre-restructure-*` snapshots were deleted on 2026-12-21; the daily
+`blockstore-*` and `westwood-db-*` snapshots cover the week after the
+changes.
 
 ## Current state (before this plan)
 
