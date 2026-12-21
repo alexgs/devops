@@ -8,7 +8,8 @@ Enceladus hosts personal web applications using Docker Compose with Traefik as a
 
 **Current services:**
 - **Convex**: Conversation archive application (`convex.alexgs.me`)
-- **oauth2-proxy**: GitHub sign-in (`auth.alexgs.me`) for apps without their own, via Traefik forward-auth. No app uses it at the moment (see "oauth2-proxy")
+- **Moneypants**: Envelope budgeting (`moneypants.alexgs.me`), behind oauth2-proxy
+- **oauth2-proxy**: GitHub sign-in (`auth.alexgs.me`) for apps without their own, via Traefik forward-auth. Moneypants uses it (see "oauth2-proxy")
 - **Plausible**: Web analytics (`analytics.automatacodex.com`), with its own Postgres and ClickHouse containers
 - **Skyreach**: D&D campaign website (`skyreach.alexgs.me`)
 - **Traefik**: Reverse proxy with automatic HTTPS
@@ -40,6 +41,8 @@ cd enceladus
 # Copy environment templates
 cp .env.example .env
 cp convex.env.example convex.env
+cp moneypants.env.example moneypants.env
+cp moneypants-migrate.env.example moneypants-migrate.env
 cp skyreach.env.example skyreach.env
 cp oauth2-proxy.env.example oauth2-proxy.env
 cp postgres.env.example postgres.env
@@ -48,6 +51,8 @@ cp westwood-migrate.env.example westwood-migrate.env
 
 # Edit environment files and add your actual API keys and secrets
 nano convex.env
+nano moneypants.env
+nano moneypants-migrate.env
 nano skyreach.env
 nano oauth2-proxy.env
 nano postgres.env
@@ -74,6 +79,10 @@ removes it, the unused `westwood-db` service still needs a
 
 **Required credentials for Skyreach:**
 - Clerk authentication keys (production keys from dashboard.clerk.com)
+
+**Required for Moneypants:**
+- `moneypants_migrate` and `moneypants_app` passwords, from `task db:create-app APP=moneypants`
+- `MONEYPANTS_PROXY_SECRET` in `.env`: `openssl rand -base64 32`
 
 **Required credentials for oauth2-proxy:**
 - GitHub OAuth app client ID and secret (callback URL `https://auth.alexgs.me/oauth2/callback`)
@@ -252,7 +261,8 @@ verify the `DIGITALOCEAN_ACCESS_TOKEN` in `.env` is still valid.
 
 ## Shared Postgres
 
-One Postgres 18 instance (`postgres`) serves Westwood and future apps.
+One Postgres 18 instance (`postgres`) serves Westwood, Moneypants and
+future apps.
 Plausible keeps its own instance (`plausible_db`), since its versions
 follow Plausible's releases.
 
@@ -340,6 +350,7 @@ secret only Traefik adds (Moneypants does this with `X-Proxy-Secret`).
 it receives. `task auth:test-down` removes it. It's off by default.
 
 **Notes:**
+- Moneypants is the one app behind it now.
 - The session cookie also reaches the apps that don't use oauth2-proxy
   (Convex, Skyreach, Westwood). It's encrypted, and they ignore it.
 - After sign-in, oauth2-proxy only redirects to `*.alexgs.me`
@@ -523,6 +534,61 @@ If `westwood.alexgs.me` loads but mining fails:
    then `SELECT count(*) FROM account_credentials;`
 2. If empty, the bootstrap was never run — see above
 3. If present but expired, re-run the bootstrap
+
+### Moneypants
+
+Moneypants is a single-user envelope-budgeting app. It has no sign-in of
+its own: oauth2-proxy signs in, and the app trusts the
+`X-Auth-Request-Email` header only on requests that also carry the
+`X-Proxy-Secret` Traefik adds.
+
+**Key details:**
+- Database `moneypants` on the shared Postgres instance (see "Shared
+  Postgres"), roles `moneypants_migrate` and `moneypants_app`
+- Two images: the app (`ghcr.io/alexgs/moneypants`) connects as
+  `moneypants_app` (`moneypants.env`). Migrations run from
+  `ghcr.io/alexgs/moneypants-migrations` in the one-shot
+  `moneypants-migrate` service, as `moneypants_migrate`
+  (`moneypants-migrate.env`), every time compose starts `moneypants`; a
+  failed migration keeps `moneypants` from starting
+- `MONEYPANTS_PROXY_SECRET` in `.env` fills in both the Traefik headers
+  middleware (`moneypants-proxy-secret`) and the app's
+  `AUTH_PROXY_SECRET`. Without it the app refuses to start
+- `MONEYPANTS_TAG` in `.env` picks the tag for both images: `latest`, or
+  a 7-character short commit SHA from Moneypants' `main`
+- The reference compose file is `docker-compose.prod.yml` in the
+  Moneypants repo; keep the two in step
+
+**Deploy updates:**
+```bash
+task moneypants:update     # pulls both images, migrates, restarts Moneypants
+task moneypants:migrate    # run the migrations alone and show their output
+```
+
+**Roll back:** set `MONEYPANTS_TAG` in `.env` to an earlier short SHA,
+then `task moneypants:update`. A migration is not undone by this: roll
+back only to a version that works with the current schema.
+
+**View logs:**
+```bash
+task moneypants:logs
+```
+
+**Database access:**
+```bash
+task moneypants:db:psql
+```
+
+**Troubleshooting:**
+If `moneypants.alexgs.me` returns 502:
+1. Check the migrations: `docker compose logs moneypants-migrate`
+2. Check logs: `task moneypants:logs`; a bad environment (e.g. a missing
+   proxy secret) is reported at startup
+3. Verify the database is up: `docker ps | grep postgres`
+
+If every page returns 401 after signing in: the secret Traefik sends and
+the app's don't match. Check `MONEYPANTS_PROXY_SECRET` in `.env`, then
+`docker compose up -d moneypants` so both pick it up.
 
 ## Directory Structure
 

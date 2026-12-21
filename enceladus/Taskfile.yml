@@ -3,6 +3,7 @@ version: '3'
 vars:
   CONVEX_SERVICE: convex
   SKYREACH_SERVICE: skyreach
+  MONEYPANTS_SERVICE: moneypants
   WESTWOOD_SERVICE: westwood
 
 dotenv: ['.env']
@@ -140,6 +141,40 @@ tasks:
     cmds:
       - "docker compose logs -f webserver"
     desc: Follow logs for Traefik service
+
+  # --- MONEYPANTS COMMANDS ---
+
+  moneypants:logs:
+    cmds:
+      - "docker compose logs -f {{.MONEYPANTS_SERVICE}}"
+    desc: Follow logs for Moneypants service
+
+  moneypants:restart:
+    cmds:
+      - "docker compose restart {{.MONEYPANTS_SERVICE}}"
+    desc: Restart Moneypants service
+
+  moneypants:shell:
+    cmds:
+      - "docker exec -it {{.MONEYPANTS_SERVICE}} sh"
+    desc: Open a shell on the Moneypants container
+
+  moneypants:update:
+    cmds:
+      - docker compose pull {{.MONEYPANTS_SERVICE}} moneypants-migrate
+      # Runs moneypants-migrate first (moneypants depends on it).
+      - docker compose up -d {{.MONEYPANTS_SERVICE}}
+    desc: Pull the Moneypants and migrations images (MONEYPANTS_TAG), migrate, and restart Moneypants
+
+  moneypants:migrate:
+    cmds:
+      - docker compose up moneypants-migrate
+    desc: Run Moneypants' migrations now and show their output (no-op when up to date)
+
+  moneypants:db:psql:
+    cmds:
+      - "docker exec -it postgres psql -U moneypants_app -d moneypants"
+    desc: Connect to the Moneypants database with psql, as the app role
 
   # --- WESTWOOD COMMANDS ---
 

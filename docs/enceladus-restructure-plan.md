@@ -31,7 +31,7 @@ docs match the droplet after every merge.
 | 3b. Westwood on its app role (Westwood 1.5.1) | Deployed 2026-12-20 |
 | 3C. alexgs.me's DNS on DigitalOcean | Deployed 2026-12-21; Namecheap's records kept as fallback until about 2026-12-28 |
 | 4. oauth2-proxy at `auth.alexgs.me` | Deployed 2026-12-21; checked in a browser (GitHub sign-in, email header, cookie domain, forged header) |
-| 5. Moneypants | Not started; run from the Moneypants project |
+| 5. Moneypants | In progress (`feature/moneypants`); run from the Moneypants project |
 
 The `pre-restructure-*` snapshots were deleted on 2026-12-21; the daily
 `blockstore-*` and `westwood-db-*` snapshots cover the week after the
@@ -585,7 +585,7 @@ set the GitHub OAuth App's URLs back. No app depends on oauth2-proxy yet.
 
 **On the droplet**
 
-1. `task blockstore:snapshot NAME=pre-restructure-phase5`.
+1. `task blockstore:snapshot NAME=pre-restructure`.
 2. DNS: `moneypants.alexgs.me` CNAME.
 3. `task db:create-app APP=moneypants`; save both passwords.
 4. Fill in the env files and the proxy secret, `git pull`, `task up`.
