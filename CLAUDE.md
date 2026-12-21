@@ -29,7 +29,8 @@ Infrastructure-as-code for personal web apps on one DigitalOcean Droplet, **Ence
 | `plausible` | `ghcr.io/plausible/community-edition` | `analytics.automatacodex.com`, port 8000 |
 | `plausible_db` | `postgres:16-alpine` | Plausible's own Postgres |
 | `plausible_events_db` | `clickhouse/clickhouse-server` | Plausible's events; memory capped at 1g |
-| `oauth2-proxy` | `quay.io/oauth2-proxy/oauth2-proxy` | GitHub sign-in through Traefik forward-auth; no app uses it right now |
+| `oauth2-proxy` | `quay.io/oauth2-proxy/oauth2-proxy` | GitHub sign-in at `auth.alexgs.me` through Traefik forward-auth, for any `*.alexgs.me` app (cookie on `.alexgs.me`); passes `X-Auth-Request-Email`; no app uses it right now |
+| `whoami` | `traefik/whoami` | Test page behind oauth2-proxy at `whoami.alexgs.me`; profile `test`, off by default (`task auth:test-up` / `auth:test-down`) |
 
 ### Traefik
 
@@ -127,7 +128,7 @@ task blockstore:prune-dry-run                # what the daily prune would delete
 
 ## In-Progress Work
 
-`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, oauth2-proxy moving to `auth.alexgs.me`, Moneypants). Update this file when a phase changes something it describes.
+`docs/enceladus-restructure-plan.md` is being carried out phase by phase, one PR per phase. Read it before changing Enceladus: later phases replace parts of the setup described above (removing `westwood-db`, Moneypants). Update this file when a phase changes something it describes.
 
 ## Conventions
 

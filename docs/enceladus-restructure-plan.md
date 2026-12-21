@@ -20,6 +20,19 @@ Each phase is its own PR into `develop`, and each PR updates
 `enceladus/README.md` (and the root `README.md` where it applies) so the
 docs match the droplet after every merge.
 
+## Status
+
+| Phase | State |
+| --- | --- |
+| 1. Decommission Actual Budget, Signal Log | Deployed 2026-12-20 |
+| 2. Backups renamed to "blockstore" | Deployed 2026-12-20; first nightly run 2026-12-21 OK |
+| 3. Shared Postgres, Westwood moved, nightly dumps | Deployed 2026-12-20; first nightly dump 2026-12-21 OK |
+| 3 follow-up: remove `westwood-db` | Due around 2027-01-03 |
+| 3b. Westwood on its app role (Westwood 1.5.1) | Deployed 2026-12-20 |
+| 3C. alexgs.me's DNS on DigitalOcean | Nameservers switched 2026-12-21 |
+| 4. oauth2-proxy at `auth.alexgs.me` | In progress |
+| 5. Moneypants | Not started |
+
 ## Current state (before this plan)
 
 - **Services:** actual-budget, convex, signal-log, skyreach,
@@ -441,7 +454,13 @@ DNS for now and can follow the same steps later.
    the zone and 26 records), then apply.
 3. `task dns:check ZONE=alexgs.me`: DigitalOcean's nameserver must
    answer exactly as the file, and `NS=dns1.registrar-servers.com`
-   must still match too, so both providers agree.
+   must still match too, so both providers agree. **For a new zone,
+   check all three of `ns1`/`ns2`/`ns3.digitalocean.com` repeatedly
+   until they're stable** (e.g. 5 clean rounds 2 minutes apart, then
+   each name 10 times per server): on 2026-12-20, ns3 kept serving
+   an empty or partial copy of the new zone for about 20 minutes,
+   answering `NXDOMAIN` for some names some of the time. Switching
+   then would have let resolvers cache "doesn't exist" for 30 minutes.
 4. **(you)** At Namecheap, Domain → Nameservers → Custom DNS:
    `ns1.digitalocean.com`, `ns2.digitalocean.com`,
    `ns3.digitalocean.com`. DNSSEC must stay off (it is).
@@ -460,60 +479,67 @@ BasicDNS". Its records are unchanged.
 
 **Repo changes**
 
-- `oauth2-proxy.env.example`:
-  ```bash
-  OAUTH2_PROXY_REDIRECT_URL=https://auth.alexgs.me/oauth2/callback
-  # The sign-in starts on the app's host and finishes on auth.alexgs.me,
-  # so the CSRF and session cookies must be readable on both.
-  OAUTH2_PROXY_COOKIE_DOMAINS=.alexgs.me
-  # Where it may send the browser back to after sign-in.
-  OAUTH2_PROXY_WHITELIST_DOMAINS=.alexgs.me
-  # Return X-Auth-Request-Email to Traefik with the 202.
-  OAUTH2_PROXY_SET_XAUTHREQUEST=true
-  ```
-  (Other settings stay: GitHub provider, `GITHUB_USERS=alexgs`, static
-  202 upstream, reverse proxy, skip provider button.)
-- `docker-compose.yml`, oauth2-proxy labels:
-  - router rule ``Host(`auth.alexgs.me`)``;
-  - the shared forwardauth middleware adds
-    `authResponseHeaders=X-Auth-Request-Email`. Traefik deletes any copy
-    of that header a client sends; apps that don't read it are
-    unaffected.
-- A temporary `whoami` service (`traefik/whoami`) at `whoami.alexgs.me`
-  behind `oauth2-proxy@docker`, removed after testing.
-- `enceladus/README.md`: an "oauth2-proxy" section: how sign-in works,
-  and how to put an app behind it (DNS record plus
-  `middlewares=oauth2-proxy@docker`).
+- `oauth2-proxy.env.example`: redirect URL
+  `https://auth.alexgs.me/oauth2/callback`; `COOKIE_DOMAINS` and
+  `WHITELIST_DOMAINS` `.alexgs.me` (sign-in starts on the app's host and
+  finishes on `auth.alexgs.me`, so the CSRF and session cookies must be
+  readable on both); `SET_XAUTHREQUEST=true`. The rest stays: GitHub
+  provider, `GITHUB_USERS=alexgs`, static 202 upstream, reverse proxy,
+  skip provider button.
+- `docker-compose.yml`: oauth2-proxy's router is
+  ``Host(`auth.alexgs.me`)``; the shared forwardauth middleware adds
+  `authResponseHeaders=X-Auth-Request-Email`.
+- A `whoami` test page (`traefik/whoami`) at `whoami.alexgs.me` behind
+  the middleware, in compose profile `test` so it's off by default:
+  `task auth:test-up` / `auth:test-down`. Kept, rather than added and
+  removed, to check sign-in again later (e.g. for Moneypants).
+- DNS: `auth` and `whoami` CNAMEs in `dns/alexgs.me.records`.
+- README "oauth2-proxy" section; CLAUDE.md.
 
-**On the droplet and at GitHub**
+**Tested locally (2026-12-21)**, with the real labels and env template,
+Traefik 3.6 and oauth2-proxy v7.8.1, and a mock OIDC provider in place
+of GitHub: a signed-out request to `whoami.alexgs.me/some/page?x=1` goes
+to the provider, back through `auth.alexgs.me/oauth2/callback`, and
+lands on the original URL with `X-Auth-Request-Email`; the cookie's
+domain is `.alexgs.me`; a forged header (any case) is replaced, and
+signed out never reaches the app; a garbage cookie is sent to sign in;
+a post-sign-in redirect to `evil.example.com` or `alexgs.me.evil.example`
+lands on `auth.alexgs.me/` instead, while `skyreach.alexgs.me/ok` is
+allowed. Left for production: GitHub's callback and the `alexgs`-only
+restriction.
+
+**Deploying** (after Phase 3C has finished switching nameservers)
 
 1. `task blockstore:snapshot NAME=pre-restructure-phase4`.
-2. DNS: `auth.alexgs.me` and `whoami.alexgs.me` CNAMEs to
-   `enceladus.alexgs.me`.
-3. GitHub OAuth App (github.com/settings/developers): homepage
+2. Update the checkout; `task dns:diff ZONE=alexgs.me` (expect: create
+   `auth` and `whoami`), apply, and `task dns:check` until DigitalOcean's
+   nameservers answer them consistently.
+3. **(you)** GitHub OAuth App (github.com/settings/developers): homepage
    `https://auth.alexgs.me`, callback
    `https://auth.alexgs.me/oauth2/callback`.
-4. Update `oauth2-proxy.env`, `git pull`, `task up`.
+4. In `oauth2-proxy.env` (none of these lines are secret; keep a copy of
+   the file first): `OAUTH2_PROXY_REDIRECT_URL` and
+   `OAUTH2_PROXY_WHITELIST_DOMAINS` as in the template, and add
+   `OAUTH2_PROXY_COOKIE_DOMAINS` and `OAUTH2_PROXY_SET_XAUTHREQUEST`.
+5. `docker compose up -d oauth2-proxy`, then `task auth:test-up`.
 
-**Checks**
+**Checks** (in a private browser window, so no old cookies)
 
-- Signed out, `https://whoami.alexgs.me` goes to GitHub, then back to
-  whoami.
-- The page shows `X-Auth-Request-Email` with your GitHub email.
+- `https://whoami.alexgs.me` goes to GitHub, then back to whoami, which
+  shows `X-Auth-Request-Email` with your GitHub email.
 - In the browser's dev tools, the `_oauth2_proxy` cookie's domain is
   `.alexgs.me`.
-- A forged header is replaced: with the session cookie copied from the
-  browser,
+- A forged header is replaced on the real Traefik: with the session
+  cookie copied from the browser,
   ```bash
   curl -s -H 'Cookie: _oauth2_proxy=…' \
        -H 'X-Auth-Request-Email: forged@example.com' https://whoami.alexgs.me
   ```
-  shows only your real email. (The Moneypants notes list this as a
-  manual check for the droplet's Traefik version.)
-- Then remove `whoami` and its DNS record.
+  shows only your real email.
+- `task auth:test-down`.
 
-**Rollback:** revert the PR and the env file; set the GitHub OAuth App's
-URLs back. No app depends on oauth2-proxy at this point.
+**Rollback:** restore the copy of `oauth2-proxy.env`, revert the PR, and
+set the GitHub OAuth App's URLs back. No app depends on oauth2-proxy yet.
 
 ## Phase 5: Deploy Moneypants
 
