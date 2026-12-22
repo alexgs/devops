@@ -204,14 +204,8 @@ services:
     container_name: webserver
     restart: unless-stopped
     ports:
-      - target: 80
-        published: 80
-        protocol: tcp
-        mode: host
-      - target: 443
-        published: 443
-        protocol: tcp
-        mode: host
+      - "80:80"
+      - "443:443"
       - "127.0.0.1:8080:8080"
     volumes:
       - ./letsencrypt:/letsencrypt
