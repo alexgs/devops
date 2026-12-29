@@ -2,6 +2,7 @@ version: '3'
 
 vars:
   CONVEX_SERVICE: convex
+  GOLD_STARS_SERVICE: gold-stars
   SKYREACH_SERVICE: skyreach
   MONEYPANTS_SERVICE: moneypants
   WESTWOOD_SERVICE: westwood
@@ -111,6 +112,40 @@ tasks:
     cmds:
       - docker compose --profile test rm -sf whoami
     desc: Stop and remove the whoami test page
+
+  # --- GOLD STARS COMMANDS ---
+
+  gold-stars:logs:
+    cmds:
+      - "docker compose logs -f {{.GOLD_STARS_SERVICE}}"
+    desc: Follow logs for Gold Stars service
+
+  gold-stars:restart:
+    cmds:
+      - "docker compose restart {{.GOLD_STARS_SERVICE}}"
+    desc: Restart Gold Stars service
+
+  gold-stars:shell:
+    cmds:
+      - "docker exec -it {{.GOLD_STARS_SERVICE}} sh"
+    desc: Open a shell on the Gold Stars container
+
+  gold-stars:update:
+    cmds:
+      - docker compose pull {{.GOLD_STARS_SERVICE}} gold-stars-migrate
+      # Runs gold-stars-migrate first (gold-stars depends on it).
+      - docker compose up -d {{.GOLD_STARS_SERVICE}}
+    desc: Pull the Gold Stars and migrations images (GOLD_STARS_TAG), migrate, and restart Gold Stars
+
+  gold-stars:migrate:
+    cmds:
+      - docker compose up gold-stars-migrate
+    desc: Run Gold Stars' migrations now and show their output (no-op when up to date)
+
+  gold-stars:db:psql:
+    cmds:
+      - "docker exec -it postgres psql -U gold_stars_app -d gold_stars"
+    desc: Connect to the Gold Stars database with psql, as the app role
 
   # --- SKYREACH COMMANDS ---
 

@@ -8,8 +8,9 @@ Enceladus hosts personal web applications using Docker Compose with Traefik as a
 
 **Current services:**
 - **Convex**: Conversation archive application (`convex.alexgs.me`)
+- **Gold Stars**: Gold star sheet (`stars.alexgs.me`), behind oauth2-proxy
 - **Moneypants**: Envelope budgeting (`moneypants.alexgs.me`), behind oauth2-proxy
-- **oauth2-proxy**: GitHub sign-in (`auth.alexgs.me`) for apps without their own, via Traefik forward-auth. Moneypants uses it (see "oauth2-proxy")
+- **oauth2-proxy**: GitHub sign-in (`auth.alexgs.me`) for apps without their own, via Traefik forward-auth. Moneypants and Gold Stars use it (see "oauth2-proxy")
 - **Plausible**: Web analytics (`analytics.automatacodex.com`), with its own Postgres and ClickHouse containers
 - **Skyreach**: D&D campaign website (`skyreach.alexgs.me`)
 - **Traefik**: Reverse proxy with automatic HTTPS
@@ -41,6 +42,8 @@ cd enceladus
 # Copy environment templates
 cp .env.example .env
 cp convex.env.example convex.env
+cp gold-stars.env.example gold-stars.env
+cp gold-stars-migrate.env.example gold-stars-migrate.env
 cp moneypants.env.example moneypants.env
 cp moneypants-migrate.env.example moneypants-migrate.env
 cp skyreach.env.example skyreach.env
@@ -51,6 +54,8 @@ cp westwood-migrate.env.example westwood-migrate.env
 
 # Edit environment files and add your actual API keys and secrets
 nano convex.env
+nano gold-stars.env
+nano gold-stars-migrate.env
 nano moneypants.env
 nano moneypants-migrate.env
 nano skyreach.env
@@ -83,6 +88,10 @@ removes it, the unused `westwood-db` service still needs a
 **Required for Moneypants:**
 - `moneypants_migrate` and `moneypants_app` passwords, from `task db:create-app APP=moneypants`
 - `MONEYPANTS_PROXY_SECRET` in `.env`: `openssl rand -base64 32`
+
+**Required for Gold Stars:**
+- `gold_stars_migrate` and `gold_stars_app` passwords, from `task db:create-app APP=gold_stars`
+- `GOLD_STARS_PROXY_SECRET` in `.env`: `openssl rand -base64 32`
 
 **Required credentials for oauth2-proxy:**
 - GitHub OAuth app client ID and secret (callback URL `https://auth.alexgs.me/oauth2/callback`)
@@ -261,8 +270,8 @@ verify the `DIGITALOCEAN_ACCESS_TOKEN` in `.env` is still valid.
 
 ## Shared Postgres
 
-One Postgres 18 instance (`postgres`) serves Westwood, Moneypants and
-future apps.
+One Postgres 18 instance (`postgres`) serves Westwood, Moneypants, Gold
+Stars and future apps.
 Plausible keeps its own instance (`plausible_db`), since its versions
 follow Plausible's releases.
 
@@ -343,14 +352,18 @@ Nothing changes at GitHub or in oauth2-proxy.
 `X-Auth-Request-Email` a client sends before adding the real one, so a
 browser can't forge it. But every container on `webapp-net` can reach an
 app directly, so an app that relies on the header should also require a
-secret only Traefik adds (Moneypants does this with `X-Proxy-Secret`).
+secret only Traefik adds (Moneypants and Gold Stars each do this with
+`X-Proxy-Secret`).
 
 **Testing sign-in:** `task auth:test-up` starts a page at
 `https://whoami.alexgs.me`, behind the middleware, that shows every header
 it receives. `task auth:test-down` removes it. It's off by default.
 
 **Notes:**
-- Moneypants is the one app behind it now.
+- Moneypants and Gold Stars are behind it now.
+- A signed-out request with `Accept: application/json` gets a 401 instead of
+  the redirect to GitHub, so an app's background requests can tell that the
+  session has ended.
 - The session cookie also reaches the apps that don't use oauth2-proxy
   (Convex, Skyreach, Westwood). It's encrypted, and they ignore it.
 - After sign-in, oauth2-proxy only redirects to `*.alexgs.me`
@@ -589,6 +602,42 @@ If `moneypants.alexgs.me` returns 502:
 If every page returns 401 after signing in: the secret Traefik sends and
 the app's don't match. Check `MONEYPANTS_PROXY_SECRET` in `.env`, then
 `docker compose up -d moneypants` so both pick it up.
+
+### Gold Stars
+
+Gold Stars is a single-user gold star sheet at `stars.alexgs.me`. Like
+Moneypants, it has no sign-in of its own: it trusts the
+`X-Auth-Request-Email` header only on requests that also carry the
+`X-Proxy-Secret` Traefik adds.
+
+**Key details:**
+- Database `gold_stars` (with an underscore) on the shared Postgres
+  instance, roles `gold_stars_migrate` and `gold_stars_app`. The services,
+  images and env files are named `gold-stars`
+- Two images: the app (`ghcr.io/alexgs/gold-stars`) connects as
+  `gold_stars_app` (`gold-stars.env`). Migrations run from
+  `ghcr.io/alexgs/gold-stars-migrations` in the one-shot
+  `gold-stars-migrate` service, as `gold_stars_migrate`
+  (`gold-stars-migrate.env`), every time compose starts `gold-stars`; a
+  failed migration keeps `gold-stars` from starting
+- `GOLD_STARS_PROXY_SECRET` in `.env` fills in both the Traefik headers
+  middleware (`gold-stars-proxy-secret`) and the app's
+  `AUTH_PROXY_SECRET`
+- `GOLD_STARS_TAG` in `.env` picks the tag for both images: `latest`, or a
+  7-character short commit SHA from `main`
+- The reference compose file is `docker-compose.prod.yml` in the
+  gold-stars-app repo; keep the two in step
+
+**Deploy updates:**
+```bash
+task gold-stars:update     # pulls both images, migrates, restarts Gold Stars
+task gold-stars:migrate    # run the migrations alone and show their output
+```
+
+**Logs and database:** `task gold-stars:logs`, `task gold-stars:db:psql`.
+
+Rolling back and troubleshooting work as for Moneypants, above. The first
+deploy is in `docs/deploying.md` in the gold-stars-app repo.
 
 ## Directory Structure
 
