@@ -24,6 +24,7 @@ This repo contains infrastructure-as-code, deployment configurations, and operat
 All on Enceladus:
 
 - **Convex** — Personal Claude conversation archive (`convex.alexgs.me`)
+- **Gold Stars** — One-tap gold star sheet (`stars.alexgs.me`)
 - **Moneypants** — Envelope budgeting on an append-only ledger (`moneypants.alexgs.me`)
 - **Plausible** — Web analytics (`analytics.automatacodex.com`)
 - **Skyreach** — D&D campaign website (`skyreach.alexgs.me`)

@@ -126,10 +126,58 @@ services:
     networks:
       - db-net
 
-  # Shared Postgres for Westwood, Moneypants and future apps: one database
-  # and two roles per app (`<app>_migrate` owns the schema, `<app>_app` has
-  # DML only), created with `task db:create-app APP=<name>`. Plausible keeps
-  # its own instance (plausible_db).
+  # Gold Stars: a one-tap star sheet, behind oauth2-proxy. Its reference
+  # compose file is docker-compose.prod.yml in the gold-stars-app repo; keep
+  # the two in step. GOLD_STARS_TAG (in .env) picks the tag for both images,
+  # as for Moneypants.
+  gold-stars:
+    image: ghcr.io/alexgs/gold-stars:${GOLD_STARS_TAG:-latest}
+    container_name: gold-stars
+    restart: unless-stopped
+    env_file: gold-stars.env
+    environment:
+      NODE_ENV: production
+      # The same value Traefik adds as X-Proxy-Secret (label below), so the
+      # app refuses any request that didn't come through Traefik. Without
+      # it, the app refuses to start.
+      AUTH_PROXY_SECRET: ${GOLD_STARS_PROXY_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # A failed migration keeps gold-stars from starting.
+      gold-stars-migrate:
+        condition: service_completed_successfully
+    networks:
+      - webapp-net
+      - db-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.gold-stars.rule=Host(`stars.alexgs.me`)"
+      - "traefik.http.routers.gold-stars.tls=true"
+      - "traefik.http.routers.gold-stars.tls.certresolver=enceladus-resolver"
+      # Sign-in first, then the secret that proves the request came through
+      # Traefik.
+      - "traefik.http.routers.gold-stars.middlewares=oauth2-proxy@docker,gold-stars-proxy-secret@docker"
+      - "traefik.http.middlewares.gold-stars-proxy-secret.headers.customrequestheaders.X-Proxy-Secret=${GOLD_STARS_PROXY_SECRET}"
+      - "traefik.http.services.gold-stars.loadbalancer.server.port=3000"
+
+  # Gold Stars' migrations: Flyway, run once before gold-stars starts, as
+  # the schema owner `gold_stars_migrate` (see westwood-migrate).
+  gold-stars-migrate:
+    image: ghcr.io/alexgs/gold-stars-migrations:${GOLD_STARS_TAG:-latest}
+    container_name: gold-stars-migrate
+    restart: "no"
+    env_file: gold-stars-migrate.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+
+  # Shared Postgres for Westwood, Moneypants, Gold Stars and future apps:
+  # one database and two roles per app (`<app>_migrate` owns the schema,
+  # `<app>_app` has DML only), created with `task db:create-app APP=<name>`.
+  # Plausible keeps its own instance (plausible_db).
   postgres:
     image: postgres:18-alpine
     container_name: postgres
