@@ -17,3 +17,5 @@ These sessions have no claude.ai URL because they never existed there.
 | --- | --- | --- | --- |
 | 2026-12-20 | Enceladus Postgres and oauth2-proxy consolidation | 110 | `a94424f2-b1b3-49c6-a351-8abc260f4f0e` |
 | 2026-12-20 | Enceladus block storage backup script | 2 | `cfe2ec0d-3465-4a7e-9ddf-537721dd719d` |
+| 2026-12-22 | Moneypants in last night's backup | 6 | `7f029385-db4a-4087-8873-6354b2437010` |
+| 2027-01-01 | FontAwesome Pro usage on enceladus | 38 | `107d34b5-49ac-45a6-92ed-04a0cc233710` |
