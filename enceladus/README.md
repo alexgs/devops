@@ -79,7 +79,6 @@ removes it, the unused `westwood-db` service still needs a
 - Clerk authentication keys (production keys from dashboard.clerk.com)
 - OpenAI API key
 - Anthropic API key
-- FontAwesome NPM auth token
 - GitHub OAuth client ID and secret
 
 **Required credentials for Skyreach:**
